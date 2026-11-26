@@ -5,7 +5,7 @@
 
 | 资产 | 路径 | 体积 | 文件数 | 校验状态 | 用途 / 恢复指向 |
 |---|---|---|---|---|---|
-| 原厂 Android 分区备份（存活） | `stock/` | 16G | 111 个 `*.img` + `SHA256SUMS` + `disk-sda-head.bin`(32768B) | ✅ 2026-11-26 全量 `sha256sum -c` 通过 | 系统恢复唯一来源；GPT 头备份 `stock/disk-sda-head.bin`；流程见 手册 §8（TODO）与 恢复手册.md |
+| 原厂 Android 分区备份（存活） | `stock/` | 16G | 111 个 `*.img` + `SHA256SUMS` + `disk-sda-head.bin`(32768B) | ✅ 2026-11-26 全量 `sha256sum -c` 通过；6 个 `head.bin` 的 GPT 头/条目 CRC 已单独验证 | 系统恢复唯一来源；外层 GPT 写回见 手册 **§8.2**（`bs=4096`，未实测），app 见 恢复手册.md |
 | 应用备份（残缺，勿用） | `apps-20261125/` | 7M | 1 个 `.apk` | ⚠ 无校验，残缺 | 11-25 首次拉取中断产物；**不要用于恢复**，保留仅为对照 |
 | 应用备份（完整） | `apps-20261125-full/` | 2.1G | 33 个文件 + `SHA256SUMS` | ✅ 33/33 通过（2026-11-26） | Android app 数据恢复；含 `apk/`14 + `data/`14 个 `.tar.zst` + `sdcard/` + `device-info.txt`(487B) + `packages.txt` + `恢复手册.md` |
 | 固件解包 | `fw-extract/` | 192M | — | — | 原厂固件文件解包结果，配合 `firmware/` 暂存树使用 |
