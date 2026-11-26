@@ -18,7 +18,7 @@ eMMC 一坏、或者重刷一次 rootfs，这些全部归零，且**没有第二
 
 | 层 | 大小 | 是否进 git | 在哪 |
 |---|---|---|---|
-| 文本配置层（58 个路径） | 430,258 B ≈ 420 KiB | ✅ 进 | `MANIFEST.tsv` + `files/` |
+| 文本配置层（60 个路径） | 432,094 B ≈ 422 KiB | ✅ 进 | `MANIFEST.tsv` + `files/` |
 | 设备二进制 `niri-duo` | 161,277,696 B ≈ 154 MiB | ❌ 不进（`.gitignore`） | `local-bin/niri-duo` |
 | `~/niri-src` 源码快照（排 `target/`） | 2,635,310 B ≈ 2.5 MiB | ❌ 不进（`*.tar.gz`） | `local-bin/niri-src.tar.gz` |
 
@@ -40,6 +40,7 @@ rootfs-overlay/
 ├── apply-overlay.sh       # 装回目标 rootfs（--root / --dry-run / --enable-units / --install-secrets / --force）
 ├── pull-overlay.sh        # 反向：从设备重新拉取并刷新 MANIFEST 的 mode/sha256
 ├── .gitignore             # 排除 local-bin/ 与 *.tmp
+├── FCITX5.md              # 中文输入（fcitx5）落地手册：装包命令 + 排错 + 真机验证清单
 └── README.md              # 本文件
 ```
 
@@ -83,17 +84,20 @@ RP_DUO_SSH=rpduo ./pull-overlay.sh                   # 覆盖 ssh 目标
 
 ---
 
-## 4. 清单里到底有什么（58 行 = 44 普通文件 + 14 symlink）
+## 4. 清单里到底有什么（60 行 = 46 普通文件 + 14 symlink）
 
 | 区域 | 行数 | 其中 symlink | 字节 | 管什么 |
 |---|---:|---:|---:|---|
-| `/etc`（不含 systemd） | 9 | 1 | 15,090 | 声卡、登录、字体、console、hostname、sshd、udev、logind、zram |
+| `/etc`（不含 systemd） | 9 | 0 | 15,090 | 声卡、登录、字体、console、hostname、sshd、udev、logind、zram |
 | `/etc/systemd` | 18 | 11 | 1,362 | 自建服务 + drop-in + mask + `.wants`（= 开机启用状态） |
-| `/usr/local/bin` | 6 | 0 | 4,746 | fan / perf / tty-utf8 / cursor-home / niri-duo-session |
+| `/usr/local/bin` | 6 | 0 | 5,399 | fan / perf / tty-utf8 / cursor-home / niri-duo-session |
 | `/usr/share` | 5 | 1 | 9,210 | consolefont、wayland session、ALSA UCM 定义 |
-| `~`（`/home/brejce`） | 19 | 2 | 399,604 | niri 配置、dms 设置与插件、用户 systemd、duopad 二进制 |
+| `~`（`/home/brejce`） | 21 | 2 | 400,787 | niri 配置、dms 设置与插件、fcitx5 配置、用户 systemd、duopad 二进制 |
 | `stale`（只存档） | 1 | 0 | 246 | `dms/outputs.kdl`（未被 include，y=636 是旧值） |
-| **合计** | **58** | **14** | **430,258** | |
+| **合计** | **60** | **14** | **432,094** | |
+
+> 其中 4 行是**本地增补**（设备上还不存在，由本仓库定义目标状态，说明列已标「本地增补」）：
+> `~/.config/fcitx5/{profile,config}` 两行新增，`~/.config/niri/config-duo.kdl` 与 `/usr/local/bin/niri-duo-session` 两行被改写。详见 §11 与 `FCITX5.md`。
 
 按功能看（这些文件为什么重要）：
 
@@ -111,6 +115,7 @@ RP_DUO_SSH=rpduo ./pull-overlay.sh                   # 覆盖 ssh 目标
 | CPU 档位 | `usr/local/bin/perf.sh` | eco / balanced / performance |
 | sshd | `etc/ssh/sshd_config.d/99-archlinux.conf` | `KbdInteractiveAuthentication no` / `UsePAM yes` / `PrintMotd no` |
 | 时钟 | `etc/systemd/system/fake-hwclock.service.d/10-ignore-rtc.conf` | RTC 只读，让 exit 1 视为成功 |
+| 中文输入 | `~/.config/fcitx5/{profile,config}`、`config-duo.kdl` 的 `spawn-at-startup "fcitx5" "-d"`、`niri-duo-session` 里的 `LANG=C.UTF-8` | 设备**尚未安装**，属本地增补；装包 + `apply` 一次即用，见 `FCITX5.md` |
 
 ---
 
@@ -122,7 +127,10 @@ RP_DUO_SSH=rpduo ./pull-overlay.sh                   # 覆盖 ssh 目标
 4. **`files/stale/home/brejce/.config/niri/dms/outputs.kdl` 故意不生效**：它没被 `config-duo.kdl` include（写了会破坏 transform），且内容是旧的 `y=636`（实测当前 676）。**不要**为了"整齐"把它 include 进来。
 5. **`/usr/local/bin/dms` 与 `/usr/local/bin/dms-distropkg` 各 83.7 MB** 是 dux-shell 包的手工重复产物，`/usr/local/bin` 在 PATH 里抢先。**没有**纳入 overlay（太大且应由包管理），重装后如果 dms 行为不对，先查这两个文件是谁覆盖了谁。
 6. **`/boot` 是普通目录、不是 ESP、没有 initramfs**：内核与引导不在本目录，见 `手册.md` / `scripts/make-gpt-image.sh`。
+
 7. **家目录路径绑定用户 `brejce`**：MANIFEST 里是 `/home/brejce/...`。换用户名重建时，`apply` 后要把这些路径 `sed` 成新用户名（或改 MANIFEST）。`apply-overlay.sh` 在 root 身份下会对 `/home/<user>/` 下的文件自动 `chown` 给该用户（用户存在时）。
+
+8. **设备当前没有任何输入法，且 `LANG=C`**：`pacman -Q` 里没有 fcitx5/ibus；`locale -a` 只有 `C`/`C.utf8`/`POSIX`（没生成 `zh_CN.UTF-8`）；没装 `xorg-xwayland`（所以没有 X11 程序）。中文化按 `FCITX5.md` 走：装 `fcitx5`+`fcitx5-chinese-addons`，会话里把 `LANG` 设成现成的 `C.UTF-8`。
 
 ---
 
@@ -138,6 +146,7 @@ RP_DUO_SSH=rpduo ./pull-overlay.sh                   # 覆盖 ssh 目标
 5. **一次 ssh 拉一整批。** `tr '\n' '\0'` 把路径列表 NUL 分隔喂给设备上的 `tar --null -T -`，中文/空格文件名安全；`--ignore-failed-read` 让个别 root-only 文件缺失只 warning 不中断（这是当初能一次拉完 58 个的原因）。
 6. **只读设备。** `pull` 全程 `ssh ... tar -c`，没有写操作；`apply` 也只写目标 rootfs。
 7. **大件与源码分开处理。** `local-bin/` 存 `niri-duo` 与 `tar czf - --exclude=target .` 的源码快照（1.8 GB → 2.5 MB，因为 `target/` 占 1.8 GB）；`.git` 和未提交改动**保留**在快照里，所以 `git diff` 能看到那 4 个 modified 文件。
+8. **允许少量"本地增补"行。** 绝大多数行是设备镜像（`pull` 写、`apply` 读）；fcitx5 这类"设备上还没有、但目标状态需要"的条目也放进同一份清单，说明列标「本地增补」。代价：设备装好之前跑 `pull` 会把这些行删掉/覆盖回设备旧版（见 §9 的注意事项）。
 
 ---
 
@@ -162,8 +171,9 @@ RP_DUO_SSH=rpduo ./pull-overlay.sh                   # 覆盖 ssh 目标
    - `niri-duo` ← `local-bin/niri-duo`（`sha256sum -c local-bin/SHA256SUMS` 后 `install -Dm755` 到 `/usr/local/bin/niri-duo`；想重编就 `tar xzf local-bin/niri-src.tar.gz -C ~/niri-src` 后按 `手册.md` §9.3 走）；
    - `duopad` ← `local-bin/files/home/brejce/duopad`（即 `files/home/brejce/duopad`，`apply` 会自动装）；
    - `~/niri-src` ← `tar xzf local-bin/niri-src.tar.gz -C ~/niri-src`（要重编 niri-duo 时）。
-4. **开机启用**：`.wants/` symlink 已随 `apply` 落盘，等于已 enable；`sudo ./apply-overlay.sh --enable-units` 可再补 daemon-reload。
-5. **首次启动自检**：
+4. **中文输入（可选）**：`sudo pacman -S --needed fcitx5 fcitx5-chinese-addons fcitx5-gtk`，其余（配置、开机自启、`LANG=C.UTF-8`）已由第 2 步的 `apply` 落好，注销重登即生效。完整说明与验证清单见 `FCITX5.md`。
+5. **开机启用**：`.wants/` symlink 已随 `apply` 落盘，等于已 enable；`sudo ./apply-overlay.sh --enable-units` 可再补 daemon-reload。
+6. **首次启动自检**：
    ```bash
    systemctl --failed                      # 应该干净（dms 的用户单元可能崩，见 §5-3）
    systemctl is-enabled dsi2-on fan-auto tty-utf8 ly@tty1
@@ -173,7 +183,7 @@ RP_DUO_SSH=rpduo ./pull-overlay.sh                   # 覆盖 ssh 目标
    cat /proc/swaps                         # zram0 在不在（§5-1 的 warning 会不会出现）
    ls -l /dev/uinput                       # root:input 0660
    ```
-6. **WiFi**：拿到 PSK 后按 `files/optional/secrets/RECOVER.md` 放进 `system-connections/`（`chmod 600`）。
+7. **WiFi**：拿到 PSK 后按 `files/optional/secrets/RECOVER.md` 放进 `system-connections/`（`chmod 600`）。
 
 ---
 
@@ -202,6 +212,7 @@ $EDITOR MANIFEST.tsv && ./pull-overlay.sh
 - **不要 commit `local-bin/`**（已在 `.gitignore`），但别删它。
 - `MANIFEST.tsv` 里的 sha256 是"设备当前状态"的指纹；`pull` 后如果某行 sha 变了，说明设备上真的改了，不是噪音。
 - 需要 root 才能读的东西（PSK、shadow）走 `files/optional/secrets/` + `[optional-secret]`，绝不进 `files/` 主体。
+- ⚠️ **本地增补行（fcitx5）与 `pull` 的顺序**：设备还没装 fcitx5 时跑 `pull`，会删掉 `~/.config/fcitx5/*` 两行、并把 `config-duo.kdl`/`niri-duo-session` 覆盖回设备旧版。正确顺序：**装包 → `apply` → 上机验证 OK → 需要固化时再 `pull`**。
 
 ---
 
@@ -217,3 +228,17 @@ $EDITOR MANIFEST.tsv && ./pull-overlay.sh
 | `./apply-overlay.sh --root /tmp/ovtest --dry-run` | ✅ 43 文件 + 14 symlink，跳过 stale 1（合计 58 = 43+14+1） |
 | `./apply-overlay.sh --root /tmp/ovtest` 实装 | ✅ 43 文件 + 14 symlink，模式/sha/target 与 `files/` 全等；连跑两次树指纹不变（幂等） |
 | 缺失 / 需 root 未拉到 | ⚠️ 仅 WiFi PSK（`0700 root` 目录），见 `files/optional/secrets/RECOVER.md` |
+
+### 追加：fcitx5 增补（task-14，2026-11-26，离线验证）
+
+| 检查 | 结果 |
+|---|---|
+| MANIFEST 变为 60 行（46 文件 + 14 symlink） | ✅ 每行 4 字段，sha256 全部与 `files/` 一致 |
+| `./apply-overlay.sh --root /tmp/ovt14 --dry-run` | ✅ 59 个 would 动作（45 install + 14 ln；stale 1 跳过） |
+| `./apply-overlay.sh --root /tmp/ovt14` 连跑 3 次 | ✅ 树指纹（路径+模式+sha+link 目标）完全一致；fcitx5 两文件 644、session 755 |
+| `niri validate`（把本地 `config-duo.kdl` 喂给设备上的 `niri-duo validate -c /dev/stdin`） | ✅ `config is valid` |
+| 设备侧 | 只读：未装包、未写文件（`pacman -Ss/-Si` 只读本地 db） |
+
+## 11. 中文输入 → 见 `FCITX5.md`
+
+装包命令、生效步骤、`fcitx5-diagnose` 自检、排错表、`pull` 顺序坑、回滚、**待真机验证清单**都集中在 `FCITX5.md`，本文件不重复。

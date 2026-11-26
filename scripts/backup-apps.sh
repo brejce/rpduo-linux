@@ -111,7 +111,7 @@ for pkg in $(awk '{print $1}' packages.txt); do
   done
 
   # --- 应用数据 ---
-  # 已存在则 skip（与 恢复手册 承诺的幂等一致；想刷新快照就先删掉该 .tar.zst 再跑）
+  # 已存在则 skip（与 手册 §11 承诺的幂等一致；想刷新快照就先删掉该 .tar.zst 再跑）
   if [ -s "data/$pkg.tar.zst" ]; then
     echo "skip data/$pkg.tar.zst (已存在)"
   else
@@ -197,7 +197,7 @@ say "校验与清单"
   echo "cd $(basename "$OUT") && sha256sum -c SHA256SUMS"
   echo '```'
   echo
-  echo "恢复步骤见 \`$ROOT/恢复手册.md\`。"
+  echo "恢复步骤见 手册 §11（Android app 恢复）。"
 } > MANIFEST.md
 
 say "结果"

@@ -1,3 +1,16 @@
 #!/bin/sh
 export RUST_LOG=niri=debug
+
+# 中文输入（fcitx5）需要的 UTF-8 区域设置。
+# 设备上 `locale -a` 只有 C / C.utf8 / POSIX，没有 zh_CN.UTF-8；而 LANG=C 会让
+# fcitx5 报警、终端与部分应用处理中文出错。C.UTF-8 已存在，不需要 locale-gen，
+# 也不改系统全局 /etc/locale.conf：只影响本桌面会话。
+export LANG=C.UTF-8
+export LC_CTYPE=C.UTF-8
+
+# XIM 兼容（fcitx5 的 X11 前端）。设备当前没装 xorg-xwayland，本行实际是空转；
+# 将来若加了 XWayland，X11 老程序会靠它找到 fcitx5。原生 Wayland 应用走
+# text-input-v3，不需要 GTK_IM_MODULE / QT_IM_MODULE。
+export XMODIFIERS=@im=fcitx
+
 exec /usr/local/bin/niri-duo -c /home/brejce/.config/niri/config-duo.kdl --session 2>>/tmp/niri-debug.log

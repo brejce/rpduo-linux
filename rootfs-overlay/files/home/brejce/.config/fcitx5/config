@@ -1,0 +1,14 @@
+[Hotkey]
+# 按住触发键不放在输入法之间枚举（fcitx5 默认 True）
+EnumerateWithTriggerKeys=True
+
+[Hotkey/TriggerKeys]
+# Ctrl+Space 切换中英文/输入法（fcitx5 默认键，未改）
+# 想加别的（例如 Alt+Shift_L）就再写一行 1=Alt+Shift_L
+0=Control+space
+
+[Behavior]
+# 每个窗口各自记住输入法状态（False = 不全局共享，fcitx5 默认）
+ShareInputState=False
+# 显示预编辑文本；Wayland text-input-v3 下由 niri 内联渲染，不会飘窗
+PreeditEnabledByDefault=True

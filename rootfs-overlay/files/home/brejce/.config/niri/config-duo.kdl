@@ -281,6 +281,12 @@ layout {
 // To run a shell command (with variables, pipes, etc.), use spawn-sh-at-startup:
 // spawn-sh-at-startup "qs -c ~/source/qs/MyAwesomeShell"
 
+// 中文输入（fcitx5）：以守护进程方式随会话启动。-d 让它自己转后台。
+// 设备没装 xorg-xwayland，应用都走 Wayland 原生 text-input-v3（niri 26.04 支持），
+// 所以不需要 GTK_IM_MODULE / QT_IM_MODULE；首次使用按 Ctrl+Space 切到「拼音」。
+// 配置在 ~/.config/fcitx5/，装包与排错见 rootfs-overlay/FCITX5.md。
+spawn-at-startup "fcitx5" "-d"
+
 hotkey-overlay {
     // Uncomment this line to disable the "Important Hotkeys" pop-up at startup.
     // skip-at-startup
