@@ -1,0 +1,3 @@
+#!/bin/sh
+export RUST_LOG=niri=debug
+exec /usr/local/bin/niri-duo -c /home/brejce/.config/niri/config-duo.kdl --session 2>>/tmp/niri-debug.log

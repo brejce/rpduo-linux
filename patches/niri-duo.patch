@@ -1,0 +1,208 @@
+diff --git a/niri-config/src/input.rs b/niri-config/src/input.rs
+index dceb5c6..5506d5d 100644
+--- a/niri-config/src/input.rs
++++ b/niri-config/src/input.rs
+@@ -377,6 +377,22 @@ pub struct Touch {
+     pub calibration_matrix: Option<Vec<f32>>,
+     #[knuffel(child, unwrap(argument))]
+     pub map_to_output: Option<String>,
++    /// Per-device output mapping, overriding `map-to-output` for matching devices.
++    ///
++    /// ```kdl
++    /// touch {
++    ///     device-map "bottom_touchscreen" "DSI-2"
++    /// }
++    /// ```
++    #[knuffel(children(name = "device-map"))]
++    pub device_map: Vec<TouchDeviceMap>,
++}
++
++#[derive(knuffel::Decode, Debug, Clone, PartialEq, Eq)]
++pub struct TouchDeviceMap {
++    /// `<device name> <output name>`
++    #[knuffel(arguments)]
++    pub args: Vec<String>,
+ }
+ 
+ #[derive(knuffel::Decode, Debug, Clone, Copy, PartialEq)]
+diff --git a/niri-config/src/output.rs b/niri-config/src/output.rs
+index 5d6565f..1572ed2 100644
+--- a/niri-config/src/output.rs
++++ b/niri-config/src/output.rs
+@@ -67,6 +67,17 @@ pub struct Output {
+     pub variable_refresh_rate: Option<Vrr>,
+     #[knuffel(child)]
+     pub focus_at_startup: bool,
++    /// Keep the pointer at least this many logical pixels away from this
++    /// output's edges, in addition to not entering it. Requires `block-pointer`.
++    #[knuffel(child, unwrap(argument))]
++    pub block_pointer_margin: Option<u32>,
++    /// Do not let the pointer move onto this output.
++    ///
++    /// Useful for outputs used as dedicated non-interactive surfaces (e.g. an
++    /// on-screen keyboard panel): without this the pointer can wander onto the
++    /// output and get visually lost behind fullscreen overlay surfaces.
++    #[knuffel(child)]
++    pub block_pointer: bool,
+     // Deprecated; use layout.background_color.
+     #[knuffel(child)]
+     pub background_color: Option<Color>,
+@@ -97,6 +108,8 @@ impl Default for Output {
+         Self {
+             off: false,
+             focus_at_startup: false,
++            block_pointer: false,
++            block_pointer_margin: None,
+             name: String::new(),
+             scale: None,
+             transform: Transform::Normal,
+diff --git a/src/input/mod.rs b/src/input/mod.rs
+index f1ad493..de3c649 100644
+--- a/src/input/mod.rs
++++ b/src/input/mod.rs
+@@ -8,6 +8,7 @@ use calloop::timer::{TimeoutAction, Timer};
+ use input::event::gesture::GestureEventCoordinates as _;
+ use niri_config::{
+     Action, Bind, Binds, Config, Key, ModKey, Modifiers, MruDirection, SwitchBinds, Trigger,
++    OutputName,
+ };
+ use niri_ipc::LayoutSwitchTarget;
+ use smithay::backend::input::{
+@@ -34,7 +35,7 @@ use smithay::input::SeatHandler;
+ use smithay::output::Output;
+ use smithay::reexports::wayland_server::protocol::wl_data_source::WlDataSource;
+ use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
+-use smithay::utils::{Logical, Point, Rectangle, Transform, SERIAL_COUNTER};
++use smithay::utils::{Logical, Point, Rectangle, Size, Transform, SERIAL_COUNTER};
+ use smithay::wayland::keyboard_shortcuts_inhibit::KeyboardShortcutsInhibitor;
+ use smithay::wayland::pointer_constraints::{with_pointer_constraint, PointerConstraint};
+ use smithay::wayland::tablet_manager::{TabletDescriptor, TabletSeatTrait};
+@@ -2403,6 +2404,8 @@ impl State {
+ 
+         // We have an output, so we can compute the new location and focus.
+         let mut new_pos = pos + event.delta();
++        // Keep the pointer out of `block-pointer` outputs.
++        new_pos = self.clamp_pointer_to_allowed_outputs(pos, new_pos);
+ 
+         // We received an event for the regular pointer, so show it now.
+         self.niri.pointer_visibility = PointerVisibility::Visible;
+@@ -2655,6 +2658,8 @@ impl State {
+ 
+         let pointer = self.niri.seat.get_pointer().unwrap();
+ 
++        let pos = self.clamp_pointer_to_allowed_outputs(pointer.current_location(), pos);
++
+         if let Some(output) = self.niri.screenshot_ui.selection_output() {
+             let geom = self.niri.global_space.output_geometry(output).unwrap();
+             let mut point = (pos - geom.loc.to_f64())
+@@ -4053,7 +4058,9 @@ impl State {
+         &self,
+         evt: &impl AbsolutePositionEvent<I>,
+     ) -> Option<Point<f64, Logical>> {
+-        self.compute_absolute_location(evt, self.niri.output_for_touch())
++        let device_name = evt.device().name();
++        let output = self.niri.output_for_touch(Some(&device_name));
++        self.compute_absolute_location(evt, output)
+     }
+ 
+     fn on_touch_down<I: InputBackend>(&mut self, evt: I::TouchDownEvent) {
+@@ -5446,3 +5453,55 @@ mod tests {
+         );
+     }
+ }
++
++impl State {
++    /// Returns true if `pos` lies on an output configured with `block-pointer`.
++    /// With `strict`, the output's rectangle is inflated by its
++    /// `block-pointer-margin`, so the pointer cannot even approach it. The
++    /// non-strict variant (used for edge-sliding) only blocks the output
++    /// itself, so a pointer warped into the margin strip can still move and
++    /// escape instead of getting stuck.
++    fn pointer_blocked_at(&self, pos: Point<f64, Logical>, strict: bool) -> bool {
++        let config = self.niri.config.borrow();
++        self.niri.global_space.outputs().any(|output| {
++            let name = output.user_data().get::<OutputName>().unwrap();
++            let Some(c) = config.outputs.find(name) else {
++                return false;
++            };
++            if !c.block_pointer {
++                return false;
++            }
++            let Some(geo) = self.niri.global_space.output_geometry(output) else {
++                return false;
++            };
++            let m = if strict { c.block_pointer_margin.unwrap_or(0) as i32 } else { 0 };
++            let rect = Rectangle::from_loc_and_size(
++                geo.loc - Point::from((m, m)),
++                geo.size + Size::from((m * 2, m * 2)),
++            );
++            rect.to_f64().contains(pos)
++        })
++    }
++
++    /// Keeps the pointer out of `block-pointer` outputs, sliding along their edges.
++    fn clamp_pointer_to_allowed_outputs(
++        &self,
++        prev: Point<f64, Logical>,
++        next: Point<f64, Logical>,
++    ) -> Point<f64, Logical> {
++        if !self.pointer_blocked_at(next, true) {
++            return next;
++        }
++        tracing::debug!(?prev, ?next, "pointer would enter a block-pointer output, clamping");
++        // Allow sliding along the blocked output's edge instead of sticking.
++        let x_only = Point::<f64, Logical>::from((next.x, prev.y));
++        if !self.pointer_blocked_at(x_only, false) {
++            return x_only;
++        }
++        let y_only = Point::<f64, Logical>::from((prev.x, next.y));
++        if !self.pointer_blocked_at(y_only, false) {
++            return y_only;
++        }
++        prev
++    }
++}
+diff --git a/src/niri.rs b/src/niri.rs
+index ec40e01..65387df 100644
+--- a/src/niri.rs
++++ b/src/niri.rs
+@@ -3613,12 +3613,35 @@ impl Niri {
+         }
+     }
+ 
+-    pub fn output_for_touch(&self) -> Option<&Output> {
++    pub fn output_for_touch(&self, device_name: Option<&str>) -> Option<&Output> {
+         let config = self.config.borrow();
+-        let map_to_output = config.input.touch.map_to_output.as_ref();
+-        map_to_output
++        let touch = &config.input.touch;
++
++        // Per-device override: device-map "<device name>" "<output name>"
++        if let Some(device) = device_name {
++            for map in &touch.device_map {
++                if let Some((dev, out)) = map.args.split_first() {
++                    if let Some(out) = map.args.get(1) {
++                        if device.contains(dev.as_str()) {
++                            if let Some(output) = self.output_by_name_match(out) {
++                                return Some(output);
++                            }
++                        }
++                    }
++                }
++            }
++        }
++
++        let map_to_output = touch.map_to_output.as_ref();
++        let result = map_to_output
+             .and_then(|name| self.output_by_name_match(name))
+-            .or_else(|| self.global_space.outputs().next())
++            .or_else(|| self.global_space.outputs().next());
++        tracing::debug!(
++            device = ?device_name,
++            output = ?result.map(|o| o.name()),
++            "touch output mapping"
++        );
++        result
+     }
+ 
+     pub fn output_by_name_match(&self, target: &str) -> Option<&Output> {

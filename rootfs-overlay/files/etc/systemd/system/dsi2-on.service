@@ -1,0 +1,12 @@
+[Unit]
+Description=Force-enable DSI-2 so the compositor sees both panels
+After=sysinit.target
+Before=ly@tty1.service ly@tty2.service display-manager.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/sh -c 'echo on > /sys/class/drm/card0-DSI-2/status; udevadm trigger --subsystem-match=drm --action=change'
+
+[Install]
+WantedBy=multi-user.target

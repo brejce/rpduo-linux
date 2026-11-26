@@ -1,0 +1,4 @@
+# niri-duo 二进制（161MB）与 ~/niri-src 源码快照（2.5MB）：防 eMMC 坏的本地副本，不进 git。
+# 顶层 .gitignore 已有同样一条；这里再写一遍，保证本目录可以整体搬走/单独提交。
+local-bin/
+*.tmp

@@ -1,0 +1,27 @@
+# ===== 不入库：大件二进制与可重建产物 =====
+# 工作区 38G，只有「文本配置层」值得版本化；大件放外部存储并用 sha256 清单管理。
+# 例外：两份台账（资产/清理记录）必须入库，见文件末尾的 ! 规则。
+/downloads/*
+!/downloads/DELETED-20261126.md
+/backups/*
+!/backups/README.md
+/kernel/
+/sysroot/
+/rootfs/
+/tools/
+/.mesonvenv/
+/kernel-*.tar.gz
+*.img
+*.img.gz
+*.tar.gz
+*.tar.xz
+*.zst
+
+# 设备二进制备份（161MB niri-duo 等，防 eMMC 坏的本地副本，但不进 git）
+/rootfs-overlay/local-bin/
+
+# ===== 本机/敏感 =====
+.env
+*.log
+__pycache__/
+*.pyc

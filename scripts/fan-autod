@@ -1,0 +1,19 @@
+#!/bin/bash
+# 按最高温度自动调速；用户手动设过档位（/run/fan-mode=manual）就不干预。
+# 阈值参考 RP Duo 的舒适区间：<48 关，48-56 低，56-64 中，64-72 高，>72 满。
+CD=/sys/class/thermal/cooling_device3
+MODE=/run/fan-mode
+while :; do
+  if [ ! -f $MODE ] || [ "$(cat $MODE)" = auto ]; then
+    t=$(cat /sys/class/thermal/thermal_zone*/temp 2>/dev/null | sort -n | tail -1)
+    t=$(( ${t:-0} / 1000 ))
+    if   [ "$t" -ge 72 ]; then lvl=7
+    elif [ "$t" -ge 64 ]; then lvl=5
+    elif [ "$t" -ge 56 ]; then lvl=3
+    elif [ "$t" -ge 48 ]; then lvl=1
+    else lvl=0; fi
+    cur=$(cat $CD/cur_state 2>/dev/null)
+    [ "$cur" != "$lvl" ] && echo "$lvl" > $CD/cur_state 2>/dev/null
+  fi
+  sleep 5
+done

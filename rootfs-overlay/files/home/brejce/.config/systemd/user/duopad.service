@@ -1,0 +1,14 @@
+[Unit]
+Description=duopad 屏幕键盘（下屏 DSI-2）
+PartOf=graphical-session.target
+After=graphical-session.target
+Requisite=graphical-session.target
+
+[Service]
+Environment=WAYLAND_DISPLAY=wayland-1
+ExecStart=/home/brejce/duopad --output DSI-2
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=graphical-session.target

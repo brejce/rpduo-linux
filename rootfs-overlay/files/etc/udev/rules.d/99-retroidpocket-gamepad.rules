@@ -1,0 +1,3 @@
+# 手柄的绝对轴（ABS_X/Y）被 udev 判成鼠标 → libinput 当绝对指针，光标被挤在左上角小区域。
+# 改成 joystick，让 libinput 完全忽略它；游戏走 evdev 直接读，不受影响。
+ACTION=="add|change", SUBSYSTEM=="input", KERNEL=="event*", ATTRS{name}=="RetroidPocket Gamepad", ENV{ID_INPUT_MOUSE}="", ENV{ID_INPUT_TABLET}="", ENV{ID_INPUT_TOUCHPAD}="", ENV{ID_INPUT_JOYSTICK}="1"

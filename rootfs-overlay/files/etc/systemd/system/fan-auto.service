@@ -1,0 +1,11 @@
+[Unit]
+Description=Fan auto control (Retroid Pocket Duo)
+After=thermal.target multi-user.target
+
+[Service]
+ExecStart=/usr/local/bin/fan-autod
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,6 @@
+[Desktop Entry]
+Name=Niri Duo
+Comment=niri with rpduo patches
+Exec=/usr/local/bin/niri-duo-session
+Type=Application
+DesktopNames=niri

@@ -1,0 +1,13 @@
+[Unit]
+Description=Enable UTF-8 on virtual consoles
+DefaultDependencies=no
+After=systemd-vconsole-setup.service
+Before=ly@tty1.service getty@tty2.service getty@tty3.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/bin/tty-utf8.sh
+
+[Install]
+WantedBy=multi-user.target

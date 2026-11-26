@@ -1,0 +1,11 @@
+{
+    "id": "duopadToggle",
+    "name": "DuoPad 键盘",
+    "description": "点一下显示/隐藏下屏的屏幕键盘（duopad）",
+    "version": "1.0.0",
+    "author": "brejce",
+    "type": "widget",
+    "capabilities": ["dankbar-widget"],
+    "component": "./DuoPadButton.qml",
+    "icon": "keyboard"
+}
