@@ -1,0 +1,15 @@
+[Unit]
+Description=Retroid Duo：等 Wayland socket 出现后拉起会话栈（dms/duopad）
+# compositor 由 ly 直接 exec（/usr/local/bin/niri-duo-session），不走 systemd，
+# 所以 graphical-session.target 不会被自动拉起 → 由本单元在登录后补这一步。
+# niri.service 已 mask（~/.config/systemd/user/niri.service -> /dev/null），
+# 避免 target 顺手拉起系统自带 stock niri。
+After=default.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/home/brejce/.config/systemd/user/duo-wait-wayland.sh
+
+[Install]
+WantedBy=default.target

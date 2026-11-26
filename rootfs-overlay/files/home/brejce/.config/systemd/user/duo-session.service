@@ -1,0 +1,9 @@
+[Unit]
+Description=Retroid Duo 会话标记（compositor 由 ly 直接启动，这里只负责拉起 graphical-session.target）
+Wants=graphical-session.target
+After=graphical-session.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/true
