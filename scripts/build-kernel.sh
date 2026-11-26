@@ -16,9 +16,12 @@
 #     这也正是原来那份 Image.gz 的产生方式。
 #   - 树内构建会覆盖这些旧产物：kernel/vmlinux（470M）、System.map、arch/arm64/boot/{Image,Image.gz}、
 #     DTB、树内 *.ko（磁盘上 1582 个是 11-13 旧配置与当前配置的并集，当前 .config 口径是 1580，
-#     以 modules.order / modules_install 结果为准）。它们都是旧 .config 的遗留、不入库（/kernel/ 在 .gitignore 里），
-#     可以覆盖；**kernel/.config 必须原样保留**：编前再核一次 sha256，另存 build/kernel-config.backup。
-#   - 默认**构建前先把旧产物备份**到 build/kernel-artifacts/prev-<时间戳>/（arch/arm64/boot/{Image,Image.gz} + DTB），
+#     以 modules.order / modules_install 结果为准）。**增量 --build 不会清理旧的 *.ko**（实测两次真跑后仍 1582），
+#     只有 --from-scratch 的 clean 才归零；所以别用 `find kernel -name '*.ko'` 判断配置/成败。
+#     它们都是旧 .config 的遗留、不入库（/kernel/ 在 .gitignore 里），可以覆盖；
+#     **kernel/.config 必须原样保留**：编前再核一次 sha256，另存 build/kernel-config.backup。
+#   - 默认**构建前先把旧产物备份**到 build/kernel-artifacts/prev-<时间戳>/（arch/arm64/boot/{Image,Image.gz} + DTB
+#     + System.map + .config.old；保留最近 --keep-prev 份），
 #     并生成 SHA256SUMS.prev；这样 --from-scratch 的 clean 或任何覆盖都可回退。--no-backup 可跳过。
 #     （注：2026-11-26 12:22 Lead 的一次真编已经覆盖过原始产物，原始 Image.gz sha 736ad80a… 无法再取回，
 #       此处备份只防"从今往后"的覆盖。）
@@ -42,6 +45,8 @@
 #       kernel/arch/arm64/boot/dts/qcom/eliza-retroidpocket-rpduo.dtb（96,520 B）
 #       kernel/arch/arm64/boot/Image（未压缩，不收集）
 #     ESP 里的 dtb 名字是 /rpduo.dtb，内核树里叫 eliza-retroidpocket-rpduo.dtb。
+#     「原始」Image.gz 记录：sha 736ad80a…6bf352 / 17,495,650 B / mtime 11-25 22:57；12:22 一次重编后变成
+#     1a6d780f…c5f378a / 17,495,530 B，**原件已不可复现**（audit/08 §4.1.1）。后来者别把 1a6d780f 当原始值引用。
 #   - 版本戳：《2026-11-26 记录值》（有文字记录，不是猜的）
 #       kernel/include/generated/utsversion.h: UTS_VERSION "#10 SMP PREEMPT Wed Nov 25 22:56:49 CST 2026"
 #       kernel/include/generated/compile.h:   LINUX_COMPILE_BY "brejce" / LINUX_COMPILE_HOST "brejce-linux-game"
@@ -62,9 +67,11 @@ LLD_ENCODED_EXPECT=230105          # CONFIG_LLD_VERSION = 23.01.05
 CLANG_EXPECT=23.1.5
 GCC_DOC_EXPECT=16.1.1              # 文档记录值（LLVM=1 下不参与编译，仅提示）
 EXPECT_KO=1580                     # 2026-11-26 Lead 真编实测：modules.order 1580 行、modules_install 出 1580 个 .ko（82M，strip 后）
-EXPECT_IMG_BYTES=17495530          # 2026-11-26 实测 kernel/arch/arm64/boot/Image.gz
+EXPECT_IMG_BYTES=17495530          # 参考值：当前树内增量产物（12:22 那次）；随工具链/版本戳变化，不是可复现目标
 EXPECT_DTB_BYTES=96520             # 2026-11-26 实测 eliza-retroidpocket-rpduo.dtb
+ORIG_IMG_REF="736ad80a…6bf352 / 17,495,650 B / 11-25 22:57"   # 原件（12:22 重编后不可复现，仅作记录）
 KO_TOL="${KO_TOL:-0}"              # 默认 0：1580 是精确实测值。只有已知口径差异时才用 KO_TOL=N 放宽
+KEEP_PREV="${KEEP_PREV:-5}"        # 旧产物备份保留最近 N 份（每份约 64MB）
 
 DEVICE="${RPUO_DEVICE:-rpduo}"
 JOBS="${JOBS:-$(nproc)}"
@@ -99,6 +106,7 @@ build-kernel.sh —— 重建 rpduo 内核（树内构建，会覆盖 kernel/ �
                      用于验证"从零可复现"，耗时 10-20 分钟。不会跑 mrproper（.config 必须保留）
   --apply-patches    补丁未应用时允许应用（正向预检 + 备份 .orig，失败自动回滚；需 --build）
   --no-backup        不备份旧产物（默认备份到 build/kernel-artifacts/prev-<时间戳>/）
+  --keep-prev N      旧产物备份保留份数（默认 5；每份约 64MB）
   --stage-rootfs     --build 后把 build/kernel-staging/lib/modules/$KREL 同步到
                      rootfs/usr/lib/modules/$KREL 并 depmod -b rootfs；重刷镜像前必须（esp-update 不写模块）
   --no-device        dry-run 时跳过 `ssh rpduo` 只读核对
@@ -118,7 +126,7 @@ build-kernel.sh —— 重建 rpduo 内核（树内构建，会覆盖 kernel/ �
 做什么:
   1) 检查工具链（clang/ld.lld/LLVM binutils/make/gzip/bc/flex/bison/depmod）
   2) 核对 .config sha256、关键 CONFIG_*、kernelrelease、版本戳记录源、两个扬声器补丁状态
-  3) --build 时: 备份旧产物（arch/arm64/boot/{Image,Image.gz}+DTB）→ 备份 .config
+  3) --build 时: 备份旧产物（arch/arm64/boot/{Image,Image.gz}+DTB+System.map+.config.old）→ 备份 .config
      → [--from-scratch: make clean]
      → make -C kernel ARCH=arm64 LLVM=1 -jN Image.gz dtbs modules（就地编）
      → modules_install（INSTALL_MOD_STRIP=1）到 build/kernel-staging → depmod -b
@@ -137,6 +145,9 @@ build-kernel.sh —— 重建 rpduo 内核（树内构建，会覆盖 kernel/ �
   build/kernel-artifacts/  给 esp-update.sh 用的最终产物
   build/kernel-artifacts/prev-<时间戳>/    构建前旧产物备份
   build/patch-backup/<时间戳>/              --apply-patches 前的源码 .orig 备份
+
+确定性与基线：同源码连续两次 --from-scratch 应得 Image.gz 94f7fd7f…（17,495,528B）；
+  对照副本 build/kernel-artifacts/Image-baseline-94f7fd7f.bin（未压缩 Image，sha256 40dc45db…ffe1a8）
 EOF
 }
 
@@ -155,6 +166,7 @@ while [ $# -gt 0 ]; do
     --no-device)     USE_DEVICE=0 ;;
     --from-scratch)  FROM_SCRATCH=1 ;;
     --no-backup)     DO_BACKUP=0 ;;
+    --keep-prev)     KEEP_PREV="${2:?--keep-prev 需要一个数字}"; shift ;;
     --stage-rootfs)  STAGE_ROOTFS=1 ;;
     -j|--jobs)       JOBS="${2:?--jobs 需要一个数字}"; shift ;;
     -h|--help)       usage; exit 0 ;;
@@ -164,6 +176,8 @@ while [ $# -gt 0 ]; do
 done
 case "$JOBS" in ''|*[!0-9]*) die "--jobs 必须是正整数（收到: $JOBS）";; esac
 case "$KO_TOL" in ''|*[!0-9]*) die "KO_TOL 必须是非负整数（收到: $KO_TOL）";; esac
+case "$KEEP_PREV" in ''|*[!0-9]*) die "--keep-prev 必须是非负整数（收到: $KEEP_PREV）";; esac
+[ "$KEEP_PREV" -ge 1 ] || die "--keep-prev 至少为 1"
 
 # ------------------------------------------------------------------ 1. 工具链
 say "1. 工具链"
@@ -226,7 +240,13 @@ for sym in 'CONFIG_CC_IS_CLANG=y' "CONFIG_LLD_VERSION=$LLD_ENCODED_EXPECT" 'CONF
   if grep -qxF "$sym" "$K/.config"; then ok "$sym"; else bad "缺 $sym（.config 与预期不符）"; fi
 done
 case "$(grep -E '^CONFIG_LOCALVERSION_AUTO=' "$K/.config" || true)" in
-  *'=y') ok "CONFIG_LOCALVERSION_AUTO=y（kernel/ 无独立 .git → 版本仍为纯 7.3.0）" ;;
+  *'=y')
+    if [ -e "$K/.git" ]; then
+      die "kernel/.git 存在：kernel/scripts/setlocalversion:73 会给 kernelrelease 加 -g<hash>，
+      模块路径就变成 $KREL-g<hash>，与 rootfs/设备对不上；删掉 kernel/.git 再编"
+    fi
+    ok "CONFIG_LOCALVERSION_AUTO=y 且 kernel/ 无 .git → 版本保持纯 7.3.0
+        （依据 kernel/scripts/setlocalversion:73：git rev-parse --show-cdup 非空即提前 return）" ;;
   *)     warn "CONFIG_LOCALVERSION_AUTO 非 y，kernelrelease 可能不带后缀" ;;
 esac
 
@@ -250,14 +270,15 @@ UTSV="$K/include/generated/utsversion.h"
 COMPILEH="$K/include/generated/compile.h"
 if [ -f "$UTSV" ]; then
   UTS_LINE="$(grep -o '"[^"]*"' "$UTSV" | head -1 | tr -d '"' || true)"
-  case "$UTS_LINE" in
-    *"#$KBUILD_BUILD_VERSION"*) : ;;
-    *) warn "utsversion.h 记录「$UTS_LINE」，默认 #$KBUILD_BUILD_VERSION 对不上（可 export KBUILD_BUILD_VERSION 调整）" ;;
-  esac
-  case "$UTS_LINE" in
-    *"$KBUILD_BUILD_TIMESTAMP"*) ok "版本戳 timestamp 与 utsversion.h 记录一致：$KBUILD_BUILD_TIMESTAMP" ;;
-    *) warn "utsversion.h 记录「$UTS_LINE」，与默认 TIMESTAMP「$KBUILD_BUILD_TIMESTAMP」不一致" ;;
-  esac
+  # 精确比较：#N 前缀 + 以 TIMESTAMP 结尾（不用子串，避免前缀相同但值不同时误通过）
+  uts_ok=1
+  case "$UTS_LINE" in "#$KBUILD_BUILD_VERSION "*) : ;; *) uts_ok=0 ;; esac
+  case "$UTS_LINE" in *" $KBUILD_BUILD_TIMESTAMP") : ;; *) uts_ok=0 ;; esac
+  if [ "$uts_ok" = 1 ]; then
+    ok "版本戳与 utsversion.h 记录逐字一致：#$KBUILD_BUILD_VERSION … $KBUILD_BUILD_TIMESTAMP"
+  else
+    warn "utsversion.h 记录「$UTS_LINE」≠ 期望「#$KBUILD_BUILD_VERSION … $KBUILD_BUILD_TIMESTAMP」"
+  fi
 fi
 if [ -f "$COMPILEH" ]; then
   CBY="$(grep -E 'LINUX_COMPILE_BY' "$COMPILEH" | grep -o '"[^"]*"' | head -1 | tr -d '"' || true)"
@@ -277,16 +298,17 @@ else
 fi
 VMLINUX_OLD="（无）"
 [ -f "$K/vmlinux" ] && VMLINUX_OLD="$(stat -c '%s 字节, 修改于 %y' "$K/vmlinux")"
-echo "  源树现状（11-13 旧 .config 的遗留，会被 --build 覆盖）:"
-echo "    .ko: $KO_STALE 个；当前 .config 预期 $EXPECT_KO 个"
+echo "  源树现状（11-13 旧 .config 的遗留）:"
+echo "    .ko: $KO_STALE 个（增量 --build 不清理旧 .ko，只有 --from-scratch 的 clean 才归零；别用 find 计数判断）"
+echo "    当前 .config 预期: $EXPECT_KO 个（以 modules.order / modules_install 为准）"
 echo "    树内 Image.gz: $IMG_OLD"
 echo "    树内 vmlinux : $VMLINUX_OLD"
 
 # ---------------------------------------------------------------- 3. 补丁状态
-say "3. 扬声器补丁状态（patch -R --dry-run 只读反查）"
+say "3. 内核补丁状态（0001/0002 扬声器 + 0003 BT MAC；patch -R --dry-run 只读反查）"
 PATCH_MISSING=0
 PATCH_LIST=()
-for p in "$ROOT"/patches/0001-*.patch "$ROOT"/patches/0002-*.patch; do
+for p in "$ROOT"/patches/0001-*.patch "$ROOT"/patches/0002-*.patch "$ROOT"/patches/0003-*.patch; do
   [ -f "$p" ] || die "缺补丁文件: $p"
   PATCH_LIST+=("$p")
   if ( cd "$K" && patch -p1 -R --dry-run --silent < "$p" ) >/dev/null 2>&1; then
@@ -296,6 +318,9 @@ for p in "$ROOT"/patches/0001-*.patch "$ROOT"/patches/0002-*.patch; do
     PATCH_MISSING=1
   fi
 done
+if [ "$PATCH_MISSING" = 0 ] && [ "$APPLY_PATCHES" = 1 ]; then
+  echo "  提示: 三个补丁均已应用，--apply-patches 无需动作（已忽略）"
+fi
 
 # 应用补丁：正向预检 → 备份被改文件到 build/patch-backup/<ts>/ → 应用；失败回滚
 apply_patches() {
@@ -338,7 +363,7 @@ apply_patches() {
 }
 
 if [ "$PATCH_MISSING" = 1 ]; then
-  echo "  修复: ( cd kernel && patch -p1 < ../patches/0001-…patch )"
+  echo "  修复: ( cd kernel && patch -p1 < ../patches/0001-…patch；0001/0002 扬声器 + 0003 BT MAC )"
   echo "    或: ./scripts/build-kernel.sh --build --apply-patches"
   if [ "$APPLY_PATCHES" = 1 ] && [ "$DRY" = 0 ]; then
     warn "--apply-patches：开始应用缺失补丁（先预检备份，失败回滚）"
@@ -380,28 +405,31 @@ cat <<EOF
              KBUILD_BUILD_USER=$KBUILD_BUILD_USER  KBUILD_BUILD_HOST=$KBUILD_BUILD_HOST
              （默认值取自 kernel/include/generated/{utsversion.h,compile.h}；env 可覆盖）
   模式     : $([ "$FROM_SCRATCH" = 1 ] && echo 'from-scratch（先 make clean 再全量编）' || echo '增量（不 clean）')
-  旧产物   : $([ "$DO_BACKUP" = 1 ] && echo '构建前备份到 build/kernel-artifacts/prev-<时间戳>/（Arch Image/Image.gz + DTB）' || echo '--no-backup：不备份，覆盖即丢失')
+  旧产物   : $([ "$DO_BACKUP" = 1 ] && echo "构建前备份到 build/kernel-artifacts/prev-<时间戳>/（Image/Image.gz、DTB、System.map、.config.old；保留最近 $KEEP_PREV 份）" || echo '--no-backup：不备份，覆盖即丢失')
   ⚠ 会被覆盖（旧产物，不入库）:
       kernel/vmlinux（$VMLINUX_OLD）
       kernel/System.map、kernel/arch/arm64/boot/Image、Image.gz（$IMG_OLD）
       kernel/arch/arm64/boot/dts/qcom/eliza-retroidpocket-rpduo.dtb
       树内 $KO_STALE 个 *.ko（旧配置遗留；新配置预期 $EXPECT_KO 个）
-  ✅ 不会动: kernel/.config（先备份到 build/kernel-config.backup）、源码、patches/
+  ✅ 不会动: kernel/.config（先备份到 build/kernel-config.backup）、源码（除 --apply-patches 会写 3 个补丁）、patches/
   步骤:
-    1) （默认）备份旧产物 → build/kernel-artifacts/prev-<时间戳>/ + SHA256SUMS.prev
+    1) （默认）备份旧产物 → build/kernel-artifacts/prev-<时间戳>/ + SHA256SUMS.prev（保留最近 $KEEP_PREV 份）
     2) cp kernel/.config → build/kernel-config.backup（并再核一次 sha256）
     3) [--from-scratch] make -C kernel ARCH=arm64 LLVM=1 clean   # 不跑 mrproper
     4) make -C kernel ARCH=arm64 LLVM=1 -j$JOBS Image.gz dtbs modules
     5) make -C kernel ARCH=arm64 LLVM=1 -j$JOBS \\
          INSTALL_MOD_STRIP=1 INSTALL_MOD_PATH="$STAGE" modules_install   # 出树装模块
     6) depmod -b "$STAGE" -a $KREL
-    7) [--stage-rootfs] 同步 $STAGE/lib/modules/$KREL → rootfs/usr/lib/modules/$KREL + depmod -b rootfs
+    7) [--stage-rootfs] 旧 rootfs 模块树先 mv 到 build/rootfs-modules-prev-<ts>/（可回滚），
+       再同步 $STAGE/lib/modules/$KREL → rootfs/usr/lib/modules/$KREL + depmod -b rootfs
     8) 收产物 → "$ART"/{Image.gz, rpduo.dtb, System.map, kernelrelease, SHA256SUMS}
   预期模块数: $EXPECT_KO（2026-11-26 实测；容差 ±$KO_TOL）
   产物路径  :
-    kernel/arch/arm64/boot/Image.gz                                  （预期 $EXPECT_IMG_BYTES B）
+    kernel/arch/arm64/boot/Image.gz                                  （参考 $EXPECT_IMG_BYTES B）
     kernel/arch/arm64/boot/dts/qcom/eliza-retroidpocket-rpduo.dtb   （预期 $EXPECT_DTB_BYTES B）
     $STAGE/lib/modules/$KREL/
+  原始记录  : Image.gz 原件 $ORIG_IMG_REF（不可复现；本树当前产物见第 2 节，别把当前值当原始值）
+  备份保留  : 最近 $KEEP_PREV 份 prev-*（build/kernel-artifacts/prev-<时间戳>/，每份约 64MB）
   部署（在掌机上）:
     ./scripts/esp-update.sh --kernel "$ART/Image.gz" --dtb "$ART/rpduo.dtb"
 EOF
@@ -419,7 +447,8 @@ if [ "$DO_BACKUP" = 1 ]; then
   PREV="$ART/prev-$TS"
   n=0
   for f in "arch/arm64/boot/Image" "arch/arm64/boot/Image.gz" \
-           "arch/arm64/boot/dts/qcom/eliza-retroidpocket-rpduo.dtb"; do
+           "arch/arm64/boot/dts/qcom/eliza-retroidpocket-rpduo.dtb" \
+           "System.map" ".config.old"; do
     if [ -f "$K/$f" ]; then
       mkdir -p "$PREV/$(dirname "$f")"
       cp -a "$K/$f" "$PREV/$f"
@@ -429,7 +458,13 @@ if [ "$DO_BACKUP" = 1 ]; then
   if [ "$n" -gt 0 ]; then
     ( cd "$PREV" && find . -type f ! -name 'SHA256SUMS.prev' -print0 | xargs -0 sha256sum > SHA256SUMS.prev )
     ok "旧产物已备份 → build/kernel-artifacts/prev-$TS/（$n 个文件 + SHA256SUMS.prev）"
-    echo "     若真编出问题，恢复: cp -a build/kernel-artifacts/prev-$TS/arch kernel/   （注意会覆盖新产物）"
+    echo "     若真编出问题，恢复: cp -a build/kernel-artifacts/prev-$TS/arch build/kernel-artifacts/prev-$TS/System.map kernel/   （注意会覆盖新产物）"
+    # 只保留最近 KEEP_PREV 份（每份约 64MB，别无限增长）
+    mapfile -t PREV_DIRS < <(ls -1dt "$ART"/prev-* 2>/dev/null | tail -n +$((KEEP_PREV + 1)) || true)
+    if [ "${#PREV_DIRS[@]}" -gt 0 ]; then
+      rm -rf "${PREV_DIRS[@]}"
+      echo "     已清理更早的旧产物备份 ${#PREV_DIRS[@]} 份（保留最近 $KEEP_PREV 份）"
+    fi
   else
     rmdir "$PREV" 2>/dev/null || true
     warn "没有可备份的旧产物（首次构建 / 刚 clean 过？）"
@@ -474,12 +509,30 @@ if [ "$STAGE_ROOTFS" = 1 ]; then
   say "7b. 同步模块到 rootfs（--stage-rootfs）"
   RF_MOD="$ROOT/rootfs/usr/lib/modules/$KREL"
   [ -d "$ROOT/rootfs" ] || die "rootfs/ 不存在，无法 --stage-rootfs"
-  echo "  \$ rm -rf $RF_MOD && cp -a $STAGE/lib/modules/$KREL → rootfs/usr/lib/modules/"
-  rm -rf "$RF_MOD"
+  TS_RF="$(date +%Y%m%d-%H%M%S)"
+  RF_PREV="$ROOT/build/rootfs-modules-prev-$TS_RF"
+  mkdir -p "$ROOT/build"
+  if [ -d "$RF_MOD" ]; then
+    mv "$RF_MOD" "$RF_PREV"
+    warn "旧 rootfs 模块树已移到 build/rootfs-modules-prev-$TS_RF（rootfs/ 被 git 忽略，这是唯一回滚副本）"
+  fi
   mkdir -p "$ROOT/rootfs/usr/lib/modules"
-  cp -a "$STAGE/lib/modules/$KREL" "$ROOT/rootfs/usr/lib/modules/"
-  depmod -b "$ROOT/rootfs" -a "$KREL"
-  ok "模块已同步: rootfs/usr/lib/modules/$KREL（merged-usr 路径）"
+  if ! cp -a "$STAGE/lib/modules/$KREL" "$ROOT/rootfs/usr/lib/modules/"; then
+    [ -d "$RF_PREV" ] && mv "$RF_PREV" "$RF_MOD"
+    die "cp -a 模块失败：已回滚旧 rootfs 模块树"
+  fi
+  if ! depmod -b "$ROOT/rootfs" -a "$KREL"; then
+    rm -rf "$RF_MOD"
+    [ -d "$RF_PREV" ] && mv "$RF_PREV" "$RF_MOD"
+    die "depmod -b rootfs 失败：已回滚旧 rootfs 模块树"
+  fi
+  ok "模块已同步: rootfs/usr/lib/modules/$KREL（merged-usr）"
+  # rootfs 模块备份也只留最近 2 份（每份 82MB）
+  mapfile -t RF_PREVS < <(ls -1dt "$ROOT"/build/rootfs-modules-prev-* 2>/dev/null | tail -n +3 || true)
+  if [ "${#RF_PREVS[@]}" -gt 0 ]; then
+    rm -rf "${RF_PREVS[@]}"
+    echo "     已清理更早的 rootfs 模块备份（保留最近 2 份）"
+  fi
   echo "  ⚠ 重刷镜像前必须做这一步（或等价操作）：esp-update.sh 只写 ESP(Image.gz+DTB)，不写模块。"
 else
   echo "  提示: 模块只在 build/kernel-staging，没进 rootfs/。重刷镜像前需要同步模块"
@@ -501,7 +554,11 @@ gzip -t "$IMG" || die "$IMG 不是有效 gzip"
 IMG_BYTES="$(stat -c %s "$IMG")"
 DTB_BYTES="$(stat -c %s "$DTB")"
 if [ "$IMG_BYTES" != "$EXPECT_IMG_BYTES" ]; then
-  warn "Image.gz 大小 $IMG_BYTES B ≠ 记录 $EXPECT_IMG_BYTES B（版本戳/工具链不同会变；若差很多先查内容）"
+  if [ "$FROM_SCRATCH" = 1 ]; then
+    echo "  Image.gz 大小 $IMG_BYTES B（参考值 $EXPECT_IMG_BYTES；--from-scratch 全量编不按参考值验收）"
+  else
+    warn "Image.gz 大小 $IMG_BYTES B ≠ 参考 $EXPECT_IMG_BYTES B（版本戳/工具链不同会变；若差很多先查内容）"
+  fi
 fi
 if [ "$DTB_BYTES" != "$EXPECT_DTB_BYTES" ]; then
   warn "rpduo.dtb 大小 $DTB_BYTES B ≠ 记录 $EXPECT_DTB_BYTES B（源文件改过？）"
@@ -517,7 +574,8 @@ KO_BUILT="$(find "$STAGE/lib/modules/$KREL" -name '*.ko' 2>/dev/null | wc -l)"
 
 ls -lh "$ART/Image.gz" "$ART/rpduo.dtb" "$ART/System.map"
 cat "$ART/SHA256SUMS"
-echo "  Image.gz size : $IMG_BYTES B（记录 $EXPECT_IMG_BYTES）"
+echo "  Image.gz size : $IMG_BYTES B（参考 $EXPECT_IMG_BYTES）"
+echo "  原始记录      : $ORIG_IMG_REF（不可复现；当前 sha 见上，别当原始值引用）"
 echo "  rpduo.dtb size: $DTB_BYTES B（记录 $EXPECT_DTB_BYTES）"
 echo "  kernelrelease : $KREL（uname -v = #$KBUILD_BUILD_VERSION, $KBUILD_BUILD_TIMESTAMP）"
 echo "  模块          : $KO_BUILT 个（记录值 $EXPECT_KO，容差 ±$KO_TOL）"

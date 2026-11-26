@@ -1,0 +1,25 @@
+From: RetroidPocket board bring-up notes (rpduo-linux)
+Subject: [PATCH] arm64: dts: qcom: eliza-retroidpocket: set BT MAC via local-bd-address
+
+RP Duo 的 WCN7750 蓝牙控制器需要 DTS 显式给 local-bd-address，否则上报
+占位地址 → HCI_UNCONFIGURED → mgmt 隐藏适配器（btmgmt: 0 items）。
+本机 MAC B0:06:EC:87:A5:A5 取自 Android /persist/quec_bt_mac；
+DTS 的 local-bd-address 要求 BD_ADDR 反序字节。
+
+--- a/arch/arm64/boot/dts/qcom/eliza-retroidpocket-common.dtsi
++++ b/arch/arm64/boot/dts/qcom/eliza-retroidpocket-common.dtsi
+@@ -1252,6 +1252,14 @@
+ 	bluetooth: bluetooth {
+ 		compatible = "qcom,wcn7750-bt";
+ 
++		/*
++		 * 本机 BT MAC：B0:06:EC:87:A5:A5（取自 Android /persist/quec_bt_mac）。
++		 * 不写这条，控制器上报的是默认占位地址 → 内核打 HCI_UNCONFIGURED
++		 * → mgmt 隐藏适配器 → bluetoothd 完全看不到（btmgmt: 0 items）。
++		 * 字节序：BD_ADDR 反序（DTS 无 qcom,local-bd-address-broken）。
++		 */
++		local-bd-address = [a5 a5 87 ec 06 b0];
++
+ 		clocks = <&rpmhcc RPMH_RF_CLK1>;
+ 
+ 		enable-gpios = <&pm8550vs_g_gpios 4 GPIO_ACTIVE_HIGH>;
