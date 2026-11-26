@@ -402,3 +402,25 @@ Lead 在源码固定为「上游 tarball + 0001/0002/0003 + 原版 `mgmt.c`（`0
 - 复核方式（可重复）：`sha256sum build/kernel-artifacts/{Image.gz,rpduo.dtb,System.map}`、`sha256sum kernel/arch/arm64/boot/{Image.gz,Image}`、`wc -l kernel/modules.order`、`find build/kernel-staging -name '*.ko' | wc -l`；`Image-baseline-94f7fd7f.bin` 用于事后 `cmp`（应为 0 差异）。
 - 仍未闭环：① `aaaf29b7…` 首编漂移的根因（建议 tarball 干净树首次编对照：若首次即 `94f7fd7f…`，则确认漂移来自树内 `clean` 残留）；② tarball 干净树 + 0001/0002/0003 的两次同 sha 复核；③ ESP 当前内容的只读取证边界（§8）；④ 部署纪律「ESP Image/DTB 与 rootfs 模块成套」。
 
+
+---
+
+## 补记（Lead，2026-11-26 15:39）：原始产物已找回，§4.1.1 的 `dbd661cc…` 有实物副本
+
+`scripts/device-esp-verify.sh` 在真机上只读挂载 ESP 后发现：**启动用的 `/Image.gz` 就是本报告反复引用的 11-25 原件**：
+
+- `Image.gz` = 17,495,650 B，sha256 `736ad80a6f9e3b2d5ae6b2882ae47d085af1486ab7a59993785d5634e06bf352`（§4.1.1 表内"原件"值）
+- `gzip -dc` 后 `Image` = 48,122,368 B，sha256 `dbd661cce75c93589c25452614cf977ebdfef05dc5f8b5106b1d106dee7fa3ae`
+  → **与 §4.1.1/§2 记录的 12:19 真编前 `Image` `dbd661cc…` 完全一致**，两条独立记录互相印证。
+- 已归档到 `backups/kernel-esp-20261126/`（含 `rpduo.dtb` `6eceb25f…`、`initramfs-linux.img` `6212d8b3…`，`SHA256SUMS` 3/3 通过；
+  该目录是本地资产、被 `.gitignore` 排除）。
+
+对本报告结论的影响（其余不变）：
+1. §4.1.1 / §7 / §9.5.6 / §9.5.7 里「原始 `736ad80a…` 不可复现且**无副本**」的"无副本"部分**作废**：现在有实物副本，
+   随时可 `cmp -l` 对照。**"不可复现"（重建不出同 sha）仍成立**。
+2. 实测原件 `Image` 与重建基线 `40dc45db…` 只差 **19,684 字节（0.04%）**，与「混合对象树链接」判断一致；
+   这让"定位首编漂移根因"多了一条可执行路径：用这份原件对照 `System.map`/`.rodata` 反推 11-13 残留对象，
+   或直接以「与原件 0.04% 内差异」作为通过判据（注意：不能替代 sha 断言）。
+3. 建议把「从 ESP 提取 `Image.gz` 并核对 `736ad80a`」写进 `build-kernel.sh --help` 的 `ORIG_IMG_REF` 说明里（现只写"原件无副本"）。
+
+§8 的「ESP 只读取证边界」也就此关闭：ESP 内容、arch.conf、`/boot` 陈旧副本均已取证（见 `审核报告.md` §9.4）。

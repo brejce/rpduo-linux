@@ -10,6 +10,7 @@
 | 应用备份（完整） | `apps-20261125-full/` | 2.1G | 33 个文件 + `SHA256SUMS` | ✅ 33/33 通过（2026-11-26） | Android app 数据恢复；含 `apk/`14 + `data/`14 个 `.tar.zst` + `sdcard/` + `device-info.txt`(487B) + `packages.txt` + `恢复手册.md`（备份时的历史快照，现行流程见 手册 §11） |
 | 固件解包 | `fw-extract/` | 192M | — | — | 原厂固件文件解包结果，配合 `firmware/` 暂存树使用 |
 | 固件 tar（已空） | `firmware-stock/` | 0 | 0 | — | 占位空目录，可删 |
+| `kernel-esp-20261126/` | **ESP 原件快照（39MB，本地）**：`Image.gz` 17,495,650B `736ad80a…`（11-25 原件，解压 `Image` `dbd661cc…`）、`rpduo.dtb` `6eceb25f…`、`initramfs-linux.img` `6212d8b3…` | 从掌机 ESP 只读挂载提取；`SHA256SUMS` 3/3 通过；见该目录 README |
 
 ## 应用备份恢复（apps-20261125-full）
 
