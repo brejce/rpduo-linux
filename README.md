@@ -36,7 +36,7 @@ Arch Linux ARM 桌面：双屏 niri、双触屏分离、扬声器、WiFi/蓝牙�
 | 路径 | 内容 | 大小 |
 |---|---|---|
 | `手册.md` / `审核报告.md` | 唯一技术手册 / 审核与执行记录 | 文本 |
-| `rootfs-overlay/` | 设备上那套手改配置（`files/` 46 文件 + 14 symlink，含 fcitx5）+ `apply-overlay.sh` / `pull-overlay.sh` | 432 KB |
+| `rootfs-overlay/` | 设备上那套手改配置（`files/` 51 文件 + 16 symlink，含 fcitx5/会话栈/字体）+ `apply-overlay.sh` / `pull-overlay.sh` | 432 KB |
 | `rootfs-overlay/local-bin/` | `niri-duo`(161 MB) + `niri-src.tar.gz` 兜底（gitignore，仅本机） | — |
 | `patches/` | 内核补丁 ×3（0001/0002 扬声器、0003 BT MAC）+ `niri-duo.patch`(208 行)；总表见手册 §9.5 | 11 KB |
 | `scripts/` | 29 个脚本（备份、镜像、风扇、性能、固件、内核/ESP 构建、设备侧修复…），清单见手册 §10 | 189 KB |

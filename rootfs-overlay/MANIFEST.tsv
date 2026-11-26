@@ -1,65 +1,68 @@
 /etc/asound.conf	644	4185b9b3443d4d9b3792493882f172041fe3be4515c13c9a9bb916ac81c37bee	ALSA 默认设备：plug 把 S16 转 32 位到 hw:0,0（扬声器三件套之一）
-/etc/ly/config.ini	644	6322f4fdbba51a7c4fae0ffc10275223d8158b9e5d3a159371185e5e04d80f86	ly 登录管理器：auto_login_user=brejce / auto_login_session="Niri Duo"；animation=dur_file
-/etc/vconsole.conf	644	396bcc94960996adcca79768bcdb53cba2e78e285e371505b154d7fa6ce50f2c	控制台字体 FONT=maple-16x32（配合 consolefonts 文件）
+/etc/fonts/conf.d/99-duo-fonts.conf	644	bcfa2e6726f81ef5f3c272d625886c60c586dec0523b143307a6566c303963f2	默认字体：conf.d 里 Maple Mono NF CN 优先（含汉字），Noto 仅作缺字形回退；修 Flutter 中文方框
+/etc/fonts/local.conf	644	c5b5e4fbae66433867d89d2f2a5014ef58b157da5289da1b78f106f71987b3d1	字体配置（本文件不被 fonts.conf 加载，仅对照；真正生效的是 conf.d/99-duo-fonts.conf）
 /etc/hostname	644	de990607a7e8aec9c0f68980bb8e0371f8ac421141c7ec979a404009c442dfd5	主机名 rpduo（家庭 WiFi 里也是这个名）
-/etc/fonts/local.conf	644	89d461af3e296fdd315e345a77a586aeb9df5459d85a30b95c9e4704e3f4568f	fontconfig：monospace/sans-serif/system-ui 优先 Maple Mono NF CN
-/etc/systemd/system/fan-auto.service	644	493f3c9644ea12c4e8e3a2e50e01340320fc722e0322a11d03c4dff8dae917ca	风扇自动控制服务（跑 fan-autod，Restart=always）
+/etc/ly/config.ini	644	6322f4fdbba51a7c4fae0ffc10275223d8158b9e5d3a159371185e5e04d80f86	ly 登录管理器：auto_login_user=brejce / auto_login_session="Niri Duo"；animation=dur_file
+/etc/modules-load.d/uinput.conf	644	0b79ba1d1297259485eca50460b4c43fdd299427c1b868ea7581175bd11c374e	开机加载 uinput（否则 duopad 启动时 /dev/uinput 还不存在）
+/etc/ssh/sshd_config.d/99-archlinux.conf	644	78b806c38bc1e246daaa941bfe7880e6eb6f53f093bea5d5868525ae6d223d30	sshd 基础默认（KbdInteractiveAuthentication no / UsePAM yes / PrintMotd no）
+/etc/systemd/logind.conf.d/10-no-suspend.conf	644	9462d5e0a6232f3b463ef9a8f3cfd56c1f926189ef0d7bc6b7ba15d5486a5e0d	logind：合盖/挂起/休眠键 ignore，电源键 poweroff（6 行 Handle*）
 /etc/systemd/system/dsi2-on.service	644	9f3a456645d326bfeb5094b2fc76f7a8a282447baf9918ac3c8a990057e08474	强制点亮 DSI-2 下屏；After=sysinit.target 是 ordering cycle 的修复
-/etc/systemd/system/tty-utf8.service	644	855e9104f629e8870533e45463e5f725b803d5a747f15994151eca71bf4157a7	虚拟控制台 UTF-8 修复（跑 tty-utf8.sh）
 /etc/systemd/system/fake-hwclock.service.d/10-ignore-rtc.conf	644	6afc3407c470d177399f9380e7c68494c9586e45df32d60e94029487ba5f9b72	RTC 只读：允许 fake-hwclock 以 exit 1 视为成功
+/etc/systemd/system/fan-auto.service	644	493f3c9644ea12c4e8e3a2e50e01340320fc722e0322a11d03c4dff8dae917ca	风扇自动控制服务（跑 fan-autod，Restart=always）
+/etc/systemd/system/getty.target.wants/getty@tty2.service	777	-	symlink -> /usr/lib/systemd/system/getty@.service; tty2 保留 getty（tty1 给 ly）
+/etc/systemd/system/hibernate.target	777	-	symlink -> /dev/null; mask hibernate
+/etc/systemd/system/hybrid-sleep.target	777	-	symlink -> /dev/null; mask hybrid-sleep
 /etc/systemd/system/ly@tty1.service.d/10-utf8.conf	644	42f43421136a529a4f2844719e6e2a39cfd587b660ec56d18e027af7c1816e89	ly 每次启动前重置控制台 UTF-8（ExecStartPre）
 /etc/systemd/system/multi-user.target.wants/dsi2-on.service	777	-	symlink -> /etc/systemd/system/dsi2-on.service; 开机启用 dsi2-on
 /etc/systemd/system/multi-user.target.wants/fan-auto.service	777	-	symlink -> /etc/systemd/system/fan-auto.service; 开机启用 fan-auto
-/etc/systemd/system/multi-user.target.wants/tty-utf8.service	777	-	symlink -> /etc/systemd/system/tty-utf8.service; 开机启用 tty-utf8
 /etc/systemd/system/multi-user.target.wants/ly@tty1.service	777	-	symlink -> /usr/lib/systemd/system/ly@.service; ly 跑在 tty1
-/etc/systemd/system/getty.target.wants/getty@tty2.service	777	-	symlink -> /usr/lib/systemd/system/getty@.service; tty2 保留 getty（tty1 给 ly）
+/etc/systemd/system/multi-user.target.wants/tty-utf8.service	777	-	symlink -> /etc/systemd/system/tty-utf8.service; 开机启用 tty-utf8
 /etc/systemd/system/sleep.target	777	-	symlink -> /dev/null; mask sleep（duo 上挂起会出事）
 /etc/systemd/system/suspend.target	777	-	symlink -> /dev/null; mask suspend
-/etc/systemd/system/hibernate.target	777	-	symlink -> /dev/null; mask hibernate
-/etc/systemd/system/hybrid-sleep.target	777	-	symlink -> /dev/null; mask hybrid-sleep
 /etc/systemd/system/systemd-backlight@backlight:ae94000.dsi.0.service	777	-	symlink -> /dev/null; mask 上屏背光保存服务（背光由内核/面板管）
 /etc/systemd/system/systemd-backlight@backlight:ae96000.dsi.0.service	777	-	symlink -> /dev/null; mask 下屏背光保存服务
-/etc/systemd/logind.conf.d/10-no-suspend.conf	644	9462d5e0a6232f3b463ef9a8f3cfd56c1f926189ef0d7bc6b7ba15d5486a5e0d	logind：合盖/挂起/休眠键 ignore，电源键 poweroff（6 行 Handle*）
+/etc/systemd/system/tty-utf8.service	644	855e9104f629e8870533e45463e5f725b803d5a747f15994151eca71bf4157a7	虚拟控制台 UTF-8 修复（跑 tty-utf8.sh）
 /etc/systemd/zram-generator.conf	644	26a91d3eff236064bf774af09bea3256d47020096f387b89189c67d4512cad7c	zram0 = ram/2；写的是 zstd 但内核只支持 lzo-rle（每次开机 warning，见 README）
-/etc/modules-load.d/uinput.conf	644	0b79ba1d1297259485eca50460b4c43fdd299427c1b868ea7581175bd11c374e	开机加载 uinput（否则 duopad 启动时 /dev/uinput 还不存在）
 /etc/udev/rules.d/99-duopad-uinput.rules	644	a64fcc768388e43c5d8ad54ff5fddbce9d77bdaef94f5ca8d5c82df9eb94c49c	/dev/uinput 改成 root:input 0660，普通用户可打开
 /etc/udev/rules.d/99-retroidpocket-gamepad.rules	644	4f9c0abc16699021e9606a60ebd325df8c17d1dce17000021549a6e9456f97ba	手柄 ABS 轴被误判成鼠标 → ID_INPUT_JOYSTICK=1 让 libinput 忽略
-/etc/ssh/sshd_config.d/99-archlinux.conf	644	78b806c38bc1e246daaa941bfe7880e6eb6f53f093bea5d5868525ae6d223d30	sshd 基础默认（KbdInteractiveAuthentication no / UsePAM yes / PrintMotd no）
-/usr/local/bin/fan.sh	755	9baec010098f16597b40d3ce42f14c4338e0a873508ef2bd05818b5b56ad975b	风扇手动档位/状态（7 档；写 /sys 与 /run/fan-mode）
-/usr/local/bin/fan-autod	755	411f51febac24d25e962b6d3de4de5b01cab5ef460cbc73ccbbf673199d4365b	风扇自动控制守护（5s 一次按温度 0/1/3/5/7 档）
-/usr/local/bin/perf.sh	755	5f726bfafcde6066104b1abb257a98d81acb76dfd2dae844b149a3a3d498e58c	CPU 三档 eco/balanced/performance + status
+/etc/vconsole.conf	644	396bcc94960996adcca79768bcdb53cba2e78e285e371505b154d7fa6ce50f2c	控制台字体 FONT=maple-16x32（配合 consolefonts 文件）
+/home/brejce/.config/dms/plugin_settings.json	644	5556a894711292c12541aa60597d35158683ece59f9f78351684fb106253c85a	dms 插件开关：duopadToggle enabled=true
+/home/brejce/.config/dms/plugins/DuoPadToggle/DuoPadButton.qml	644	0ab7b3fc3ea11f922b46274204af855fbc55794c6f75802dd28d43c96ed18ceb	DuoPadToggle 插件 UI
+/home/brejce/.config/dms/plugins/DuoPadToggle/plugin.json	644	6006d1055c6a7509c26e98134250793b011d2ba68b84b9b6aac73c3825541278	DuoPadToggle 插件元数据（dankbar widget）
+/home/brejce/.config/dms/settings.json	644	e6940114d1672fb401291daa6e47c137e901ba594e4f7e18a46a1245e3f6e210	dms 主设置（bar screenPreferences=["DSI-1"] 等；dms 运行时会改写它）
+/home/brejce/.config/environment.d/10-locale.conf	644	c21764c388db8f6649aa61ca86a8e4eec50b95dc74afada98bd8571abb986a18	systemd --user 全局环境兜底：LANG/LC_CTYPE=C.UTF-8
+/home/brejce/.config/fcitx5/config	644	18d8d3e7af0253b991d23734674cd6ae11e4af7932d0976d61ed5602f8594798	fcitx5 全局配置：触发键 Control+space、每窗口独立状态、内联预编辑
+/home/brejce/.config/fcitx5/profile	644	4cc465d81c7147176f574ab29123e82c127803d339821d2a3e9715ba0b219063	fcitx5 输入法组：默认 keyboard-us + pinyin（Ctrl+Space 切换）
+/home/brejce/.config/niri/config-duo.kdl	644	e2b210f93c483d0724ee8312dc28dc6dc3d5986536de935265e4a80eea178963	niri 双屏配置：DSI-2 y=676 + block-pointer + touch device-map；含 spawn-at-startup "fcitx5" "-d"（本地增补）
+/home/brejce/.config/niri/config.kdl	644	7855f0e273b0cf3d5ac68714803c5d442bcbfbbc8973dbadb8ef04c49d046113	niri 主配置（单屏回退版，niri validate 通过）
+/home/brejce/.config/niri/dms/alttab.kdl	644	5e51addaad07890d2a114ef018e0f3b83c9f3d2e709338337ef649693520b93f	dms 生成：alttab（include）
+/home/brejce/.config/niri/dms/binds.kdl	644	e9d0bdf5fb57ef62a37d8f155287c299eebc947de1774eab34c1d09a021456a5	dms 生成：键位（include）
+/home/brejce/.config/niri/dms/colors.kdl	644	c17877f8b3758acc3288c290f7513552e6ba7863a226af0f2342ebb662ca2ee3	dms 生成：配色（被 config-duo include）
+/home/brejce/.config/niri/dms/cursor.kdl	644	e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855	dms 生成：光标（include；空文件）
+/home/brejce/.config/niri/dms/input.kdl	644	05a093c0ca7a4e1683b1a764325e14898119741b89ec5f9131feb4d98dc93e1e	dms 生成：输入（include）
+/home/brejce/.config/niri/dms/layout.kdl	644	4ba0b69f63dc368fdd75d9a9c01a9a19890c4cfa78fb97abd36f85dc90647c96	dms 生成：布局（include）
+/home/brejce/.config/niri/dms/outputs.kdl	644	bebe869b39a74e975900d6bf3668e74d0ddc7e7137b3e3d591a85ea2d838789d	[stale] dms 输出覆盖：未被 config-duo include（故意，会写坏 transform）；y=636 是旧值，实测当前 676
+/home/brejce/.config/niri/dms/windowrules.kdl	644	03e50077eddd0224fa2ee984dbc95b00c77a1953759955598f0d22c658c77da4	dms 生成：窗口规则（include）
+/home/brejce/.config/niri/dms/wpblur.kdl	644	d591cef7c8d1003bda6aaff41d9598e5400d5cac68e121b09e61078c590d2a51	dms 生成：模糊（include）
+/home/brejce/.config/systemd/user/default.target.wants/duo-boot.service	777	-	symlink -> ../duo-boot.service; 登录自启 duo-boot（用户单元，无法在系统级 enable）
+/home/brejce/.config/systemd/user/dms.service.d/20-locale.conf	644	7e8d0ef6ddf8852d1234d20157fe54ddb8f64e0bdf9cf9a73abb6de4ee463d8d	给 dms 注入 LANG/LC_CTYPE=C.UTF-8：dms 从 systemd --user 继承 LANG=C 会让子进程中文乱码
+/home/brejce/.config/systemd/user/duo-boot.service	644	23743a3b66964331df00cc7b6d5eb2a3c5522f4039bdfcec4be634ff312ed343	登录后由 default.target 拉起：等 Wayland socket 再 systemctl --user start duo-session.service
+/home/brejce/.config/systemd/user/duo-session.service	644	a76618efedb90d69f6bea8b5168043bd1b4adc9bcb89af78064e7f3fe915c33a	oneshot 标记单元：Wants=graphical-session.target；compositor 由 ly 直接 exec 时靠它拉起 target（否则 dms/duopad 起不来=黑屏）
+/home/brejce/.config/systemd/user/duo-wait-wayland.sh	755	bb7bd7d562e47bfa91939a01ae92300f6e2509c6a8176ddf10733885754f919d	等 $XDG_RUNTIME_DIR/wayland-* 出现（最多 30s）再拉起会话栈；被 duo-boot.service 调用
+/home/brejce/.config/systemd/user/duopad.service	644	fa784ca7f88c0852a029fb348f98cdf52caa5434827d91f662be686ca1694bc2	用户服务：duopad --output DSI-2，PartOf=graphical-session.target
+/home/brejce/.config/systemd/user/duopad.service.d/20-restart.conf	644	de0f70294000bc29f5876ea195db127f74060ac990aad5a129eeb72c98b15433	duopad 崩溃后 always 重启（RestartSec=2）
+/home/brejce/.config/systemd/user/graphical-session.target.wants/dms.service	777	-	symlink -> /usr/lib/systemd/user/dms.service; 用户会话里启用 dms（包 dux-shell 提供）
+/home/brejce/.config/systemd/user/graphical-session.target.wants/duopad.service	777	-	symlink -> /home/brejce/.config/systemd/user/duopad.service; 用户会话里启用 duopad
+/home/brejce/.config/systemd/user/niri.service	777	-	symlink -> /dev/null; mask 系统 stock niri.service，防止 graphical-session.target 另起一个 compositor
+/home/brejce/duopad	755	2a74586e7b6cc6a7fa38bed218a64c20c2febf8ecaea212056c5c52e6873c267	duopad 二进制（下屏屏幕键盘，sha 2a74586e…；源码在宿主 Project/duopad）
 /usr/local/bin/cursor-home.py	755	ef36e826e5aba2e922cad9d6c9574685d7bf8671c9ad04d2d8f49d524e247373	uinput 虚拟鼠标：启动后把光标归位到上屏（含 BTN_LEFT 修复版）
-/usr/local/bin/tty-utf8.sh	755	df92c1116f0d83ff94e157aef97504925412f563995c58f0cba934d3b3836a68	把 tty 的 UTF-8 模式打开
+/usr/local/bin/fan-autod	755	411f51febac24d25e962b6d3de4de5b01cab5ef460cbc73ccbbf673199d4365b	风扇自动控制守护（5s 一次按温度 0/1/3/5/7 档）
+/usr/local/bin/fan.sh	755	9baec010098f16597b40d3ce42f14c4338e0a873508ef2bd05818b5b56ad975b	风扇手动档位/状态（7 档；写 /sys 与 /run/fan-mode）
 /usr/local/bin/niri-duo-session	755	ae84c817492556350ef9503964b73ed2470d94a0f9d47c37aa8fdc161e57bfdd	niri-duo 会话启动脚本：fcitx5 所需 LANG/LC_CTYPE=C.UTF-8（设备无 zh_CN.UTF-8 且 LANG=C）+ XMODIFIERS（本地增补）
-/usr/share/kbd/consolefonts/maple-16x32.psf.gz	644	72e406719e31f0d2ced46c6c53ac1cf75556f6dc88ec25a30a604f0e3310afe0	tty 中文字体（vconsole.conf 的 FONT 指向它）
-/usr/share/wayland-sessions/niri-duo.desktop	644	6dcc319f49ad92fc5d2beed8f3c0086eacf8a34889fd307e773b77dea966d403	wayland 会话 "Niri Duo"（ly 的 auto_login_session 按 Name 精确匹配）
+/usr/local/bin/perf.sh	755	5f726bfafcde6066104b1abb257a98d81acb76dfd2dae844b149a3a3d498e58c	CPU 三档 eco/balanced/performance + status
+/usr/local/bin/tty-utf8.sh	755	df92c1116f0d83ff94e157aef97504925412f563995c58f0cba934d3b3836a68	把 tty 的 UTF-8 模式打开
 /usr/share/alsa/ucm2/RetroidPocket/ELIZA/ELIZA-RetroidPocket-I2S.conf	644	75d2d0ac4ed752eb8605e7621b185ef15aa17d01cecb613fad36fb8356838ee7	UCM 声卡定义（ELIZA / RetroidPocket I2S）
 /usr/share/alsa/ucm2/RetroidPocket/ELIZA/HiFi.conf	644	b74e1e19ddb35cec50da2c1595e420cc207c75c082cf45aadbfcbe72635e0fcf	UCM HiFi：Speaker hw:0,0 / Headphones hw:0,1 / Mic hw:0,2,3
 /usr/share/alsa/ucm2/conf.d/eliza/ELIZA-RetroidPocket-I2S.conf	777	-	symlink -> ../../RetroidPocket/ELIZA/ELIZA-RetroidPocket-I2S.conf; UCM 注册入口（相对 symlink）
-/home/brejce/duopad	755	2a74586e7b6cc6a7fa38bed218a64c20c2febf8ecaea212056c5c52e6873c267	duopad 二进制（下屏屏幕键盘，sha 2a74586e…；源码在宿主 Project/duopad）
-/home/brejce/.config/niri/config.kdl	644	7855f0e273b0cf3d5ac68714803c5d442bcbfbbc8973dbadb8ef04c49d046113	niri 主配置（单屏回退版，niri validate 通过）
-/home/brejce/.config/niri/config-duo.kdl	644	e2b210f93c483d0724ee8312dc28dc6dc3d5986536de935265e4a80eea178963	niri 双屏配置：DSI-2 y=676 + block-pointer + touch device-map；含 spawn-at-startup "fcitx5" "-d"（本地增补）
-/home/brejce/.config/niri/dms/colors.kdl	644	c17877f8b3758acc3288c290f7513552e6ba7863a226af0f2342ebb662ca2ee3	dms 生成：配色（被 config-duo include）
-/home/brejce/.config/niri/dms/layout.kdl	644	4ba0b69f63dc368fdd75d9a9c01a9a19890c4cfa78fb97abd36f85dc90647c96	dms 生成：布局（include）
-/home/brejce/.config/niri/dms/alttab.kdl	644	5e51addaad07890d2a114ef018e0f3b83c9f3d2e709338337ef649693520b93f	dms 生成：alttab（include）
-/home/brejce/.config/niri/dms/binds.kdl	644	e9d0bdf5fb57ef62a37d8f155287c299eebc947de1774eab34c1d09a021456a5	dms 生成：键位（include）
-/home/brejce/.config/niri/dms/cursor.kdl	644	e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855	dms 生成：光标（include；空文件）
-/home/brejce/.config/niri/dms/input.kdl	644	05a093c0ca7a4e1683b1a764325e14898119741b89ec5f9131feb4d98dc93e1e	dms 生成：输入（include）
-/home/brejce/.config/niri/dms/windowrules.kdl	644	03e50077eddd0224fa2ee984dbc95b00c77a1953759955598f0d22c658c77da4	dms 生成：窗口规则（include）
-/home/brejce/.config/niri/dms/wpblur.kdl	644	d591cef7c8d1003bda6aaff41d9598e5400d5cac68e121b09e61078c590d2a51	dms 生成：模糊（include）
-/home/brejce/.config/niri/dms/outputs.kdl	644	bebe869b39a74e975900d6bf3668e74d0ddc7e7137b3e3d591a85ea2d838789d	[stale] dms 输出覆盖：未被 config-duo include（故意，会写坏 transform）；y=636 是旧值，实测当前 676
-/home/brejce/.config/dms/settings.json	644	e6940114d1672fb401291daa6e47c137e901ba594e4f7e18a46a1245e3f6e210	dms 主设置（bar screenPreferences=["DSI-1"] 等；dms 运行时会改写它）
-/home/brejce/.config/dms/plugin_settings.json	644	5556a894711292c12541aa60597d35158683ece59f9f78351684fb106253c85a	dms 插件开关：duopadToggle enabled=true
-/home/brejce/.config/dms/plugins/DuoPadToggle/plugin.json	644	6006d1055c6a7509c26e98134250793b011d2ba68b84b9b6aac73c3825541278	DuoPadToggle 插件元数据（dankbar widget）
-/home/brejce/.config/dms/plugins/DuoPadToggle/DuoPadButton.qml	644	0ab7b3fc3ea11f922b46274204af855fbc55794c6f75802dd28d43c96ed18ceb	DuoPadToggle 插件 UI
-/home/brejce/.config/fcitx5/profile	644	4cc465d81c7147176f574ab29123e82c127803d339821d2a3e9715ba0b219063	fcitx5 输入法组：默认 keyboard-us + pinyin（Ctrl+Space 切换）
-/home/brejce/.config/fcitx5/config	644	18d8d3e7af0253b991d23734674cd6ae11e4af7932d0976d61ed5602f8594798	fcitx5 全局配置：触发键 Control+space、每窗口独立状态、内联预编辑
-/home/brejce/.config/systemd/user/duopad.service	644	fa784ca7f88c0852a029fb348f98cdf52caa5434827d91f662be686ca1694bc2	用户服务：duopad --output DSI-2，PartOf=graphical-session.target
-/home/brejce/.config/systemd/user/duopad.service.d/20-restart.conf	644	de0f70294000bc29f5876ea195db127f74060ac990aad5a129eeb72c98b15433	duopad 崩溃后 always 重启（RestartSec=2）
-/home/brejce/.config/systemd/user/graphical-session.target.wants/duopad.service	777	-	symlink -> /home/brejce/.config/systemd/user/duopad.service; 用户会话里启用 duopad
-/home/brejce/.config/systemd/user/graphical-session.target.wants/dms.service	777	-	symlink -> /usr/lib/systemd/user/dms.service; 用户会话里启用 dms（包 dux-shell 提供）
-/home/brejce/.config/systemd/user/duo-session.service	644	a76618efedb90d69f6bea8b5168043bd1b4adc9bcb89af78064e7f3fe915c33a	oneshot 标记单元：Wants=graphical-session.target；compositor 由 ly 直接 exec 时靠它拉起 target（否则 dms/duopad 起不来=黑屏）
-/home/brejce/.config/systemd/user/duo-boot.service	644	23743a3b66964331df00cc7b6d5eb2a3c5522f4039bdfcec4be634ff312ed343	登录后由 default.target 拉起：等 Wayland socket 再 systemctl --user start duo-session.service
-/home/brejce/.config/systemd/user/duo-wait-wayland.sh	755	bb7bd7d562e47bfa91939a01ae92300f6e2509c6a8176ddf10733885754f919d	等 $XDG_RUNTIME_DIR/wayland-* 出现（最多 30s）再拉起会话栈；被 duo-boot.service 调用
-/home/brejce/.config/systemd/user/default.target.wants/duo-boot.service	777	-	symlink -> ../duo-boot.service; 登录自启 duo-boot（用户单元，无法在系统级 enable）
-/home/brejce/.config/systemd/user/niri.service	777	-	symlink -> /dev/null; mask 系统 stock niri.service，防止 graphical-session.target 另起一个 compositor
+/usr/share/kbd/consolefonts/maple-16x32.psf.gz	644	72e406719e31f0d2ced46c6c53ac1cf75556f6dc88ec25a30a604f0e3310afe0	tty 中文字体（vconsole.conf 的 FONT 指向它）
+/usr/share/wayland-sessions/niri-duo.desktop	644	6dcc319f49ad92fc5d2beed8f3c0086eacf8a34889fd307e773b77dea966d403	wayland 会话 "Niri Duo"（ly 的 auto_login_session 按 Name 精确匹配）

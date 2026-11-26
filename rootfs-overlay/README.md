@@ -84,7 +84,7 @@ RP_DUO_SSH=rpduo ./pull-overlay.sh                   # 覆盖 ssh 目标
 
 ---
 
-## 4. 清单里到底有什么（60 行 = 46 普通文件 + 14 symlink）
+## 4. 清单里到底有什么（68 行 = 51 文件 + 16 symlink + 1 stale）
 
 | 区域 | 行数 | 其中 symlink | 字节 | 管什么 |
 |---|---:|---:|---:|---|
@@ -233,7 +233,7 @@ $EDITOR MANIFEST.tsv && ./pull-overlay.sh
 
 | 检查 | 结果 |
 |---|---|
-| MANIFEST 变为 60 行（46 文件 + 14 symlink） | ✅ 每行 4 字段，sha256 全部与 `files/` 一致 |
+| MANIFEST 变为 68 行（51 文件 + 16 symlink + 1 stale） | ✅ 每行 4 字段，sha256 全部与 `files/` 一致 |
 | `./apply-overlay.sh --root /tmp/ovt14 --dry-run` | ✅ 59 个 would 动作（45 install + 14 ln；stale 1 跳过） |
 | `./apply-overlay.sh --root /tmp/ovt14` 连跑 3 次 | ✅ 树指纹（路径+模式+sha+link 目标）完全一致；fcitx5 两文件 644、session 755 |
 | `niri validate`（把本地 `config-duo.kdl` 喂给设备上的 `niri-duo validate -c /dev/stdin`） | ✅ `config is valid` |
