@@ -3,8 +3,10 @@
 #
 # 用法:
 #   ./scripts/build-kernel.sh                 # 默认 --dry-run：只读检查 + 打印完整计划，不写文件
-#   ./scripts/build-kernel.sh --build         # 真编（树内，约 10-20 分钟）
+#   ./scripts/build-kernel.sh --build         # 真编（树内，增量约 1-3 分钟，全量 10-20 分钟）
 #   ./scripts/build-kernel.sh --build --apply-patches   # 补丁缺失时先应用（补丁通常已应用）
+#   ./scripts/build-kernel.sh --build --from-scratch    # 先 make clean 再全量编（可复现性验证用）
+#   ./scripts/build-kernel.sh --build --stage-rootfs    # 顺带把模块同步进 rootfs/usr/lib/modules/
 #   ./scripts/build-kernel.sh --help
 #
 # 设计要点 / 踩过的坑（改之前先读）:
@@ -12,10 +14,14 @@
 #     源树里有旧的 in-tree 产物（.config、include/config、vmlinux、*.ko）就拒绝 `O=` 出树构建，
 #     报 "The source tree is not clean, please run make mrproper"。所以脚本就地 `make -C kernel`，
 #     这也正是原来那份 Image.gz 的产生方式。
-#   - 树内构建会覆盖这些 11-13 旧产物：vmlinux（470M）、System.map、Image.gz、dtb、树内 *.ko（磁盘上 1582 个是
-#     11-13 旧配置与当前配置的并集，当前 .config 口径是 1580，以 modules.order / modules_install 结果为准）。
-#     它们都是旧 .config 的遗留、不入库（/kernel/ 在 .gitignore 里），可以覆盖；
-#     **kernel/.config 必须原样保留**：编前会再核一次 sha256，并另存 build/kernel-config.backup。
+#   - 树内构建会覆盖这些旧产物：kernel/vmlinux（470M）、System.map、arch/arm64/boot/{Image,Image.gz}、
+#     DTB、树内 *.ko（磁盘上 1582 个是 11-13 旧配置与当前配置的并集，当前 .config 口径是 1580，
+#     以 modules.order / modules_install 结果为准）。它们都是旧 .config 的遗留、不入库（/kernel/ 在 .gitignore 里），
+#     可以覆盖；**kernel/.config 必须原样保留**：编前再核一次 sha256，另存 build/kernel-config.backup。
+#   - 默认**构建前先把旧产物备份**到 build/kernel-artifacts/prev-<时间戳>/（arch/arm64/boot/{Image,Image.gz} + DTB），
+#     并生成 SHA256SUMS.prev；这样 --from-scratch 的 clean 或任何覆盖都可回退。--no-backup 可跳过。
+#     （注：2026-11-26 12:22 Lead 的一次真编已经覆盖过原始产物，原始 Image.gz sha 736ad80a… 无法再取回，
+#       此处备份只防"从今往后"的覆盖。）
 #   - kernel/.config（11-25，328197B，sha256 93e9185e…）与设备 /proc/config.gz 逐字节一致。
 #     按它编出 1580 个模块（2026-11-26 实测）；树内 find 到的 1582 个 .ko 含 11-13 旧配置遗留，别用 find 计数判断配置对不对。
 #   - CONFIG_CC_IS_CLANG=y + CONFIG_LLD_VERSION=230105 → 必须 `LLVM=1`（宿主 clang 23.1.5 + ld.lld 23.1.5）。
@@ -27,10 +33,21 @@
 #   - CONFIG_DEBUG_INFO_REDUCED=y 且无 CONFIG_DEBUG_INFO_BTF → 不需要 pahole/BTF。
 #   - 只有 modules_install 是出树的：INSTALL_MOD_PATH=$STAGE（build/kernel-staging），
 #     这样模块树是干净的 7.3.0/lib/modules，不会和树内旧模块混在一起。
-#   - 产物收进 build/kernel-artifacts/：Image.gz、rpduo.dtb、System.map、SHA256SUMS、kernelrelease。
-#     ESP 里的 dtb 名字是 /rpduo.dtb，内核树里叫 arch/arm64/boot/dts/qcom/eliza-retroidpocket-rpduo.dtb。
-#   - 设备 `uname -v` 是 #10 → 构建时固定 KBUILD_BUILD_VERSION=10（可用环境变量覆盖）；
-#     KBUILD_BUILD_TIMESTAMP/USER/HOST 历史值没有文字记录，本脚本不猜，需要复现就自己 export。
+#     ！注意：esp-update.sh 只写 ESP（Image.gz+DTB），**模块不在 ESP 里**。如果换内核后没同步模块，
+#     重刷会得到"新 Image + 旧模块树"，模块会拒绝加载（vermagic 不符）。--stage-rootfs 会把
+#     staging 同步到 rootfs/usr/lib/modules/$KREL 并 mayor depmod，重刷镜像前必须做这一步（或手工做）。
+#   - 产物收进 build/kernel-artifacts/：Image.gz、rpduo.dtb、System.map、kernelrelease、SHA256SUMS。
+#     真实产物路径（v4 曾错写成 kernel/*.gz，kernel/Image.gz 根本不存在）：
+#       kernel/arch/arm64/boot/Image.gz                   （当前 17,495,530 B）
+#       kernel/arch/arm64/boot/dts/qcom/eliza-retroidpocket-rpduo.dtb（96,520 B）
+#       kernel/arch/arm64/boot/Image（未压缩，不收集）
+#     ESP 里的 dtb 名字是 /rpduo.dtb，内核树里叫 eliza-retroidpocket-rpduo.dtb。
+#   - 版本戳：《2026-11-26 记录值》（有文字记录，不是猜的）
+#       kernel/include/generated/utsversion.h: UTS_VERSION "#10 SMP PREEMPT Wed Nov 25 22:56:49 CST 2026"
+#       kernel/include/generated/compile.h:   LINUX_COMPILE_BY "brejce" / LINUX_COMPILE_HOST "brejce-linux-game"
+#     所以默认 KBUILD_BUILD_VERSION=10、TIMESTAMP="Wed Nov 25 22:56:49 CST 2026"、USER=brejce、HOST=brejce-linux-game，
+#     环境变量可覆盖。注意：对齐这 4 个变量**仍不能**位级复现原始 Image.gz（audit/08 §4.1.1 实测），
+#     树内增量编=可操作重建，不等于可复现性证明；要验证就得 --from-scratch。
 #
 # 退出码: 0 = dry-run 检查完成 / 构建成功；1 = 前置条件不满足或构建失败。
 set -euo pipefail
@@ -45,7 +62,9 @@ LLD_ENCODED_EXPECT=230105          # CONFIG_LLD_VERSION = 23.01.05
 CLANG_EXPECT=23.1.5
 GCC_DOC_EXPECT=16.1.1              # 文档记录值（LLVM=1 下不参与编译，仅提示）
 EXPECT_KO=1580                     # 2026-11-26 Lead 真编实测：modules.order 1580 行、modules_install 出 1580 个 .ko（82M，strip 后）
-KO_TOL=5                           # 实测与记录值偏差 >KO_TOL 才 warn（小于 5 属口径差异，不刷警告）
+EXPECT_IMG_BYTES=17495530          # 2026-11-26 实测 kernel/arch/arm64/boot/Image.gz
+EXPECT_DTB_BYTES=96520             # 2026-11-26 实测 eliza-retroidpocket-rpduo.dtb
+KO_TOL="${KO_TOL:-0}"              # 默认 0：1580 是精确实测值。只有已知口径差异时才用 KO_TOL=N 放宽
 
 DEVICE="${RPUO_DEVICE:-rpduo}"
 JOBS="${JOBS:-$(nproc)}"
@@ -53,12 +72,18 @@ STAGE="$ROOT/build/kernel-staging"
 ART="$ROOT/build/kernel-artifacts"
 CONF_BACKUP="$ROOT/build/kernel-config.backup"
 
-# 设备 uname -v = #10；固定 build version 以便对照，别让它随构建次数漂移
+# 版本戳：默认值来自 kernel/include/generated/{utsversion.h,compile.h}（见头部注释），env 可覆盖
 KBUILD_BUILD_VERSION="${KBUILD_BUILD_VERSION:-10}"
+KBUILD_BUILD_TIMESTAMP="${KBUILD_BUILD_TIMESTAMP:-Wed Nov 25 22:56:49 CST 2026}"
+KBUILD_BUILD_USER="${KBUILD_BUILD_USER:-brejce}"
+KBUILD_BUILD_HOST="${KBUILD_BUILD_HOST:-brejce-linux-game}"
 
 DRY=1
 APPLY_PATCHES=0
 USE_DEVICE=1
+FROM_SCRATCH=0
+DO_BACKUP=1
+STAGE_ROOTFS=0
 
 usage() {
   cat <<'EOF'
@@ -69,8 +94,13 @@ build-kernel.sh —— 重建 rpduo 内核（树内构建，会覆盖 kernel/ �
 
 选项:
   --dry-run          只读检查 + 打印计划（默认）
-  --build            真正执行构建（树内 make，会覆盖 kernel/ 里的旧 vmlinux/Image.gz/.ko）
-  --apply-patches    补丁未应用时允许应用（仍需要 --build 才真的改源码）
+  --build            真正执行构建（树内 make，会覆盖 kernel/ 里的旧 Image.gz/DTB/.ko）
+  --from-scratch     --build 前先 `make ARCH=arm64 LLVM=1 clean` 再全量编；
+                     用于验证"从零可复现"，耗时 10-20 分钟。不会跑 mrproper（.config 必须保留）
+  --apply-patches    补丁未应用时允许应用（正向预检 + 备份 .orig，失败自动回滚；需 --build）
+  --no-backup        不备份旧产物（默认备份到 build/kernel-artifacts/prev-<时间戳>/）
+  --stage-rootfs     --build 后把 build/kernel-staging/lib/modules/$KREL 同步到
+                     rootfs/usr/lib/modules/$KREL 并 depmod -b rootfs；重刷镜像前必须（esp-update 不写模块）
   --no-device        dry-run 时跳过 `ssh rpduo` 只读核对
   -j, --jobs N       并发（默认 nproc）
   -h, --help         显示本帮助
@@ -78,27 +108,35 @@ build-kernel.sh —— 重建 rpduo 内核（树内构建，会覆盖 kernel/ �
 环境变量:
   RPUO_DEVICE=rpduo  设备 ssh 别名（只用于只读核对）
   JOBS=8             同 --jobs
-  KBUILD_BUILD_VERSION=10   uname -v 的 #N（默认 10，对齐设备现状）
-  KBUILD_BUILD_TIMESTAMP / KBUILD_BUILD_USER / KBUILD_BUILD_HOST
-                     历史值没有记录，需要逐字节复现时自己 export；不设则交给 kbuild
+  KO_TOL=0           模块数容差（默认 0：1580 是精确实测值；只有已知口径差异才放宽）
+  KBUILD_BUILD_VERSION=10   uname -v 的 #N（默认 10，对齐设备现状/utsversion.h）
+  KBUILD_BUILD_TIMESTAMP="Wed Nov 25 22:56:49 CST 2026"
+  KBUILD_BUILD_USER=brejce
+  KBUILD_BUILD_HOST=brejce-linux-game
+                     以上 4 个版本戳默认值取自 kernel/include/generated/{utsversion.h,compile.h}，
 
 做什么:
-  1) 检查工具链（clang/ld.lld/LLVM binutils/make/gzip/bc/flex/bison）
-  2) 核对 .config sha256、关键 CONFIG_*、kernelrelease、两个扬声器补丁状态
-  3) --build 时: 备份 .config 到 build/kernel-config.backup
+  1) 检查工具链（clang/ld.lld/LLVM binutils/make/gzip/bc/flex/bison/depmod）
+  2) 核对 .config sha256、关键 CONFIG_*、kernelrelease、版本戳记录源、两个扬声器补丁状态
+  3) --build 时: 备份旧产物（arch/arm64/boot/{Image,Image.gz}+DTB）→ 备份 .config
+     → [--from-scratch: make clean]
      → make -C kernel ARCH=arm64 LLVM=1 -jN Image.gz dtbs modules（就地编）
      → modules_install（INSTALL_MOD_STRIP=1）到 build/kernel-staging → depmod -b
-  4) 收产物到 build/kernel-artifacts/: Image.gz、rpduo.dtb、System.map、SHA256SUMS、kernelrelease
+     → [--stage-rootfs: 同步到 rootfs/usr/lib/modules/$KREL]
+  4) 收产物到 build/kernel-artifacts/: Image.gz、rpduo.dtb、System.map、kernelrelease、SHA256SUMS
 
 会被覆盖（旧产物，不入库，可覆盖）:
-  kernel/vmlinux、kernel/System.map、kernel/arch/arm64/boot/Image.gz、
-  kernel/arch/arm64/boot/dts/qcom/eliza-retroidpocket-rpduo.dtb、树内 *.ko（会被覆盖，数量见第 2 节口径说明）
+  kernel/vmlinux、kernel/System.map、kernel/arch/arm64/boot/{Image,Image.gz}、
+  kernel/arch/arm64/boot/dts/qcom/eliza-retroidpocket-rpduo.dtb、树内 *.ko
+  （旧产物默认先备份到 build/kernel-artifacts/prev-<时间戳>/）
 不会被覆盖:
   kernel/.config（备份到 build/kernel-config.backup）、源码、补丁
 
 输出目录（可重建，不入库）:
   build/kernel-staging/lib/modules/7.3.0/  部署用模块树
   build/kernel-artifacts/  给 esp-update.sh 用的最终产物
+  build/kernel-artifacts/prev-<时间戳>/    构建前旧产物备份
+  build/patch-backup/<时间戳>/              --apply-patches 前的源码 .orig 备份
 EOF
 }
 
@@ -115,6 +153,9 @@ while [ $# -gt 0 ]; do
     --build)         DRY=0 ;;
     --apply-patches) APPLY_PATCHES=1 ;;
     --no-device)     USE_DEVICE=0 ;;
+    --from-scratch)  FROM_SCRATCH=1 ;;
+    --no-backup)     DO_BACKUP=0 ;;
+    --stage-rootfs)  STAGE_ROOTFS=1 ;;
     -j|--jobs)       JOBS="${2:?--jobs 需要一个数字}"; shift ;;
     -h|--help)       usage; exit 0 ;;
     *) echo "未知参数: $1" >&2; usage >&2; exit 2 ;;
@@ -122,20 +163,21 @@ while [ $# -gt 0 ]; do
   shift
 done
 case "$JOBS" in ''|*[!0-9]*) die "--jobs 必须是正整数（收到: $JOBS）";; esac
+case "$KO_TOL" in ''|*[!0-9]*) die "KO_TOL 必须是非负整数（收到: $KO_TOL）";; esac
 
 # ------------------------------------------------------------------ 1. 工具链
 say "1. 工具链"
 missing=()
 for t in clang ld.lld llvm-ar llvm-nm llvm-strip llvm-objcopy llvm-objdump llvm-readelf \
-         make gzip bc flex bison; do
+         make gzip bc flex bison depmod; do
   have "$t" || missing+=("$t")
 done
 if [ ${#missing[@]} -gt 0 ]; then
   bad "缺工具: ${missing[*]}"
-  echo "   Arch: sudo pacman -S clang lld llvm make gzip bc flex bison"
+  echo "   Arch: sudo pacman -S clang lld llvm make gzip bc flex bison kmod"
   exit 1
 fi
-ok "clang/ld.lld/LLVM binutils/make/gzip/bc/flex/bison 都在"
+ok "clang/ld.lld/LLVM binutils/make/gzip/bc/flex/bison/depmod 都在"
 
 CLANG_VER="$(clang --version | head -1 | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1 || true)"
 LLD_VER="$(ld.lld --version | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1 || true)"
@@ -203,6 +245,30 @@ else
   warn "rootfs/usr/lib/modules/$KREL 不存在（部署时模块路径可能对不上）"
 fi
 
+# 版本戳记录源交叉核对（只读）：确认默认值与上一次构建记录一致
+UTSV="$K/include/generated/utsversion.h"
+COMPILEH="$K/include/generated/compile.h"
+if [ -f "$UTSV" ]; then
+  UTS_LINE="$(grep -o '"[^"]*"' "$UTSV" | head -1 | tr -d '"' || true)"
+  case "$UTS_LINE" in
+    *"#$KBUILD_BUILD_VERSION"*) : ;;
+    *) warn "utsversion.h 记录「$UTS_LINE」，默认 #$KBUILD_BUILD_VERSION 对不上（可 export KBUILD_BUILD_VERSION 调整）" ;;
+  esac
+  case "$UTS_LINE" in
+    *"$KBUILD_BUILD_TIMESTAMP"*) ok "版本戳 timestamp 与 utsversion.h 记录一致：$KBUILD_BUILD_TIMESTAMP" ;;
+    *) warn "utsversion.h 记录「$UTS_LINE」，与默认 TIMESTAMP「$KBUILD_BUILD_TIMESTAMP」不一致" ;;
+  esac
+fi
+if [ -f "$COMPILEH" ]; then
+  CBY="$(grep -E 'LINUX_COMPILE_BY' "$COMPILEH" | grep -o '"[^"]*"' | head -1 | tr -d '"' || true)"
+  CHOST="$(grep -E 'LINUX_COMPILE_HOST' "$COMPILEH" | grep -o '"[^"]*"' | head -1 | tr -d '"' || true)"
+  if [ "$CBY" = "$KBUILD_BUILD_USER" ] && [ "$CHOST" = "$KBUILD_BUILD_HOST" ]; then
+    ok "版本戳 user/host 与 compile.h 记录一致：$CBY@$CHOST"
+  else
+    warn "compile.h 记录 $CBY@$CHOST，默认 $KBUILD_BUILD_USER@$KBUILD_BUILD_HOST（不一致就自己 export）"
+  fi
+fi
+
 KO_STALE="$(find "$K" -name '*.ko' | wc -l)"
 if [ -f "$K/arch/arm64/boot/Image.gz" ]; then
   IMG_OLD="$(stat -c '%s 字节, 修改于 %y' "$K/arch/arm64/boot/Image.gz")"
@@ -230,15 +296,53 @@ for p in "$ROOT"/patches/0001-*.patch "$ROOT"/patches/0002-*.patch; do
     PATCH_MISSING=1
   fi
 done
+
+# 应用补丁：正向预检 → 备份被改文件到 build/patch-backup/<ts>/ → 应用；失败回滚
+apply_patches() {
+  local ts pdir p f rc=0
+  ts="$(date +%Y%m%d-%H%M%S)"
+  pdir="$ROOT/build/patch-backup/$ts"
+  echo "  1) 正向预检（patch -p1 --dry-run，只读）"
+  for p in "${PATCH_LIST[@]}"; do
+    if ( cd "$K" && patch -p1 --dry-run --silent < "$p" ) >/dev/null 2>&1; then
+      ok "$(basename "$p") 正向 --dry-run 通过"
+    else
+      die "补丁正向预检失败: $(basename "$p")（上下文已变？先手工看 kernel 源码，别硬来）"
+    fi
+  done
+  echo "  2) 备份将被修改的文件 → build/patch-backup/$ts/"
+  mkdir -p "$pdir"
+  for p in "${PATCH_LIST[@]}"; do
+    while IFS= read -r f; do
+      [ -n "$f" ] || continue
+      f="${f#b/}"; f="${f%%$'\t'*}"
+      [ -f "$K/$f" ] || die "补丁目标不存在: $f"
+      mkdir -p "$pdir/$(dirname "$f")"
+      cp -a "$K/$f" "$pdir/$f"
+    done < <(grep -E '^\+\+\+ ' "$p" | sed -E 's/^\+\+\+ //')
+  done
+  echo "  3) 应用"
+  for p in "${PATCH_LIST[@]}"; do
+    if ( cd "$K" && patch -p1 --silent < "$p" ); then
+      echo "  已应用 $(basename "$p")"
+    else
+      rc=1; break
+    fi
+  done
+  if [ "$rc" -ne 0 ]; then
+    warn "应用补丁失败 → 从 build/patch-backup/$ts/ 回滚源码"
+    ( cd "$pdir" && find . -type f | while IFS= read -r f; do cp -a "$f" "$K/${f#./}"; done )
+    die "补丁应用失败，已回滚（备份在 build/patch-backup/$ts）"
+  fi
+  ok "补丁全部应用成功（源码 .orig 备份在 build/patch-backup/$ts/）"
+}
+
 if [ "$PATCH_MISSING" = 1 ]; then
   echo "  修复: ( cd kernel && patch -p1 < ../patches/0001-…patch )"
   echo "    或: ./scripts/build-kernel.sh --build --apply-patches"
   if [ "$APPLY_PATCHES" = 1 ] && [ "$DRY" = 0 ]; then
-    warn "--apply-patches：开始应用缺失补丁"
-    for p in "${PATCH_LIST[@]}"; do
-      ( cd "$K" && patch -p1 --silent < "$p" ) || die "应用补丁失败: $p"
-      echo "  已应用 $(basename "$p")"
-    done
+    warn "--apply-patches：开始应用缺失补丁（先预检备份，失败回滚）"
+    apply_patches
   else
     die "补丁未应用，拒绝继续（不会带着旧代码编）"
   fi
@@ -272,51 +376,89 @@ cat <<EOF
   构建方式: **树内**（make -C kernel），因为 kbuild 拒绝在脏源树上做 O= 出树构建
   并发     : -j$JOBS（JOBS=N 或 --jobs N 可调）
   版本戳   : KBUILD_BUILD_VERSION=$KBUILD_BUILD_VERSION（uname -v = #$KBUILD_BUILD_VERSION）
-  环境戳   : KBUILD_BUILD_TIMESTAMP=${KBUILD_BUILD_TIMESTAMP:-<未设，kbuild 用当前时间>}
-             KBUILD_BUILD_USER=${KBUILD_BUILD_USER:-<未设>}  HOST=${KBUILD_BUILD_HOST:-<未设>}
+             KBUILD_BUILD_TIMESTAMP=$KBUILD_BUILD_TIMESTAMP
+             KBUILD_BUILD_USER=$KBUILD_BUILD_USER  KBUILD_BUILD_HOST=$KBUILD_BUILD_HOST
+             （默认值取自 kernel/include/generated/{utsversion.h,compile.h}；env 可覆盖）
+  模式     : $([ "$FROM_SCRATCH" = 1 ] && echo 'from-scratch（先 make clean 再全量编）' || echo '增量（不 clean）')
+  旧产物   : $([ "$DO_BACKUP" = 1 ] && echo '构建前备份到 build/kernel-artifacts/prev-<时间戳>/（Arch Image/Image.gz + DTB）' || echo '--no-backup：不备份，覆盖即丢失')
   ⚠ 会被覆盖（旧产物，不入库）:
       kernel/vmlinux（$VMLINUX_OLD）
-      kernel/System.map、kernel/arch/arm64/boot/Image.gz（$IMG_OLD）
+      kernel/System.map、kernel/arch/arm64/boot/Image、Image.gz（$IMG_OLD）
       kernel/arch/arm64/boot/dts/qcom/eliza-retroidpocket-rpduo.dtb
       树内 $KO_STALE 个 *.ko（旧配置遗留；新配置预期 $EXPECT_KO 个）
   ✅ 不会动: kernel/.config（先备份到 build/kernel-config.backup）、源码、patches/
   步骤:
-    1) cp kernel/.config → build/kernel-config.backup（并再核一次 sha256）
-    2) make -C kernel ARCH=arm64 LLVM=1 -j$JOBS Image.gz dtbs modules
-    3) make -C kernel ARCH=arm64 LLVM=1 -j$JOBS \\
+    1) （默认）备份旧产物 → build/kernel-artifacts/prev-<时间戳>/ + SHA256SUMS.prev
+    2) cp kernel/.config → build/kernel-config.backup（并再核一次 sha256）
+    3) [--from-scratch] make -C kernel ARCH=arm64 LLVM=1 clean   # 不跑 mrproper
+    4) make -C kernel ARCH=arm64 LLVM=1 -j$JOBS Image.gz dtbs modules
+    5) make -C kernel ARCH=arm64 LLVM=1 -j$JOBS \\
          INSTALL_MOD_STRIP=1 INSTALL_MOD_PATH="$STAGE" modules_install   # 出树装模块
-    4) depmod -b "$STAGE" -a $KREL
-    5) 收产物 → "$ART"/{Image.gz, rpduo.dtb, System.map, kernelrelease, SHA256SUMS}
+    6) depmod -b "$STAGE" -a $KREL
+    7) [--stage-rootfs] 同步 $STAGE/lib/modules/$KREL → rootfs/usr/lib/modules/$KREL + depmod -b rootfs
+    8) 收产物 → "$ART"/{Image.gz, rpduo.dtb, System.map, kernelrelease, SHA256SUMS}
   预期模块数: $EXPECT_KO（2026-11-26 实测；容差 ±$KO_TOL）
   产物路径  :
-    kernel/arch/arm64/boot/Image.gz
-    kernel/arch/arm64/boot/dts/qcom/eliza-retroidpocket-rpduo.dtb
+    kernel/arch/arm64/boot/Image.gz                                  （预期 $EXPECT_IMG_BYTES B）
+    kernel/arch/arm64/boot/dts/qcom/eliza-retroidpocket-rpduo.dtb   （预期 $EXPECT_DTB_BYTES B）
     $STAGE/lib/modules/$KREL/
   部署（在掌机上）:
     ./scripts/esp-update.sh --kernel "$ART/Image.gz" --dtb "$ART/rpduo.dtb"
 EOF
 
 if [ "$DRY" = 1 ]; then
-  say "dry-run 结束：没有写任何文件。确认无误后加 --build 真编（约 10-20 分钟）"
+  say "dry-run 结束：没有写任何文件。确认无误后加 --build 真编（增量 1-3 分钟 / 全量 10-20 分钟）"
   exit 0
 fi
 
-# ------------------------------------------------------------------ 6. 构建
-say "6. 备份 .config"
+# ------------------------------------------------------------------ 6. 备份
+say "6. 备份旧产物 + .config"
 mkdir -p "$ROOT/build" "$ART"
+if [ "$DO_BACKUP" = 1 ]; then
+  TS="$(date +%Y%m%d-%H%M%S)"
+  PREV="$ART/prev-$TS"
+  n=0
+  for f in "arch/arm64/boot/Image" "arch/arm64/boot/Image.gz" \
+           "arch/arm64/boot/dts/qcom/eliza-retroidpocket-rpduo.dtb"; do
+    if [ -f "$K/$f" ]; then
+      mkdir -p "$PREV/$(dirname "$f")"
+      cp -a "$K/$f" "$PREV/$f"
+      n=$((n+1))
+    fi
+  done
+  if [ "$n" -gt 0 ]; then
+    ( cd "$PREV" && find . -type f ! -name 'SHA256SUMS.prev' -print0 | xargs -0 sha256sum > SHA256SUMS.prev )
+    ok "旧产物已备份 → build/kernel-artifacts/prev-$TS/（$n 个文件 + SHA256SUMS.prev）"
+    echo "     若真编出问题，恢复: cp -a build/kernel-artifacts/prev-$TS/arch kernel/   （注意会覆盖新产物）"
+  else
+    rmdir "$PREV" 2>/dev/null || true
+    warn "没有可备份的旧产物（首次构建 / 刚 clean 过？）"
+  fi
+else
+  echo "  --no-backup：跳过旧产物备份（覆盖即丢失）"
+fi
+
 cp -f "$K/.config" "$CONF_BACKUP"
 CONF_SHA_NOW="$(sha256sum "$K/.config" | cut -d' ' -f1)"
 [ "$CONF_SHA_NOW" = "$CONF_SHA_EXPECT" ] \
   && ok "kernel/.config sha256=${CONF_SHA_NOW:0:16}… 未变，已备份 → build/kernel-config.backup" \
   || warn "kernel/.config sha256=${CONF_SHA_NOW:0:16}… ≠ 记录 ${CONF_SHA_EXPECT:0:16}…（已备份，编完可用它还原）"
 
+# ------------------------------------------------------------------ 7. 构建
 say "7. 树内构建（失败即停；这一步会覆盖 kernel/ 里的旧产物）"
+if [ "$FROM_SCRATCH" = 1 ]; then
+  echo "  \$ make -C kernel ARCH=arm64 LLVM=1 clean   （--from-scratch；不跑 mrproper，.config 保留）"
+  make -C "$K" ARCH=arm64 LLVM=1 clean
+  ok "clean 完成（.config 未动；旧 .o/.ko/Image/DTB 已删）"
+fi
+
 echo "  \$ make -C kernel ARCH=arm64 LLVM=1 -j$JOBS Image.gz dtbs modules"
-# 固定 uname -v 的 #N；TIMESTAMP/USER/HOST 只在用户显式给出时传，脚本不猜历史值
-BUILD_ENV=(env "KBUILD_BUILD_VERSION=$KBUILD_BUILD_VERSION")
-[ -n "${KBUILD_BUILD_TIMESTAMP:-}" ] && BUILD_ENV+=("KBUILD_BUILD_TIMESTAMP=$KBUILD_BUILD_TIMESTAMP")
-[ -n "${KBUILD_BUILD_USER:-}" ]      && BUILD_ENV+=("KBUILD_BUILD_USER=$KBUILD_BUILD_USER")
-[ -n "${KBUILD_BUILD_HOST:-}" ]      && BUILD_ENV+=("KBUILD_BUILD_HOST=$KBUILD_BUILD_HOST")
+# 版本戳 4 个变量总是显式传：设备 uname -v=#10，且 compile.h/utsversion.h 记录了 2026-11-25 那次构建的值
+BUILD_ENV=(env
+  "KBUILD_BUILD_VERSION=$KBUILD_BUILD_VERSION"
+  "KBUILD_BUILD_TIMESTAMP=$KBUILD_BUILD_TIMESTAMP"
+  "KBUILD_BUILD_USER=$KBUILD_BUILD_USER"
+  "KBUILD_BUILD_HOST=$KBUILD_BUILD_HOST")
 "${BUILD_ENV[@]}" make -C "$K" ARCH=arm64 LLVM=1 -j"$JOBS" Image.gz dtbs modules
 
 echo "  \$ make -C kernel … modules_install（INSTALL_MOD_STRIP=1，出树到 build/kernel-staging）"
@@ -328,32 +470,65 @@ KREL="$(tr -d ' \n' < "$K/include/config/kernel.release")"
 echo "  \$ depmod -b $STAGE -a $KREL"
 depmod -b "$STAGE" -a "$KREL"
 
+if [ "$STAGE_ROOTFS" = 1 ]; then
+  say "7b. 同步模块到 rootfs（--stage-rootfs）"
+  RF_MOD="$ROOT/rootfs/usr/lib/modules/$KREL"
+  [ -d "$ROOT/rootfs" ] || die "rootfs/ 不存在，无法 --stage-rootfs"
+  echo "  \$ rm -rf $RF_MOD && cp -a $STAGE/lib/modules/$KREL → rootfs/usr/lib/modules/"
+  rm -rf "$RF_MOD"
+  mkdir -p "$ROOT/rootfs/usr/lib/modules"
+  cp -a "$STAGE/lib/modules/$KREL" "$ROOT/rootfs/usr/lib/modules/"
+  depmod -b "$ROOT/rootfs" -a "$KREL"
+  ok "模块已同步: rootfs/usr/lib/modules/$KREL（merged-usr 路径）"
+  echo "  ⚠ 重刷镜像前必须做这一步（或等价操作）：esp-update.sh 只写 ESP(Image.gz+DTB)，不写模块。"
+else
+  echo "  提示: 模块只在 build/kernel-staging，没进 rootfs/。重刷镜像前需要同步模块"
+  echo "        （用 --stage-rootfs 或手工 cp -a ... rootfs/usr/lib/modules/$KREL && depmod -b rootfs）"
+fi
+
+# ------------------------------------------------------------ 8. 收产物 + 结果
+say "8. 收产物 + 结果"
 IMG="$K/arch/arm64/boot/Image.gz"
+IMG_RAW="$K/arch/arm64/boot/Image"
 DTB="$K/arch/arm64/boot/dts/qcom/eliza-retroidpocket-rpduo.dtb"
-[ -s "$IMG" ] || die "构建结束但缺 $IMG"
-[ -s "$DTB" ] || die "构建结束但缺 $DTB（检查 CONFIG_ARCH_QCOM / dtb-y 是否还在）"
+SYS="$K/System.map"
+[ -s "$IMG" ]     || die "构建结束但缺 $IMG"
+[ -s "$IMG_RAW" ] || die "构建结束但缺 $IMG_RAW"
+[ -s "$DTB" ]     || die "构建结束但缺 $DTB（检查 CONFIG_ARCH_QCOM / dtb-y 是否还在）"
+[ -s "$SYS" ]     || die "缺 $SYS（depmod/调试都要用）"
 gzip -t "$IMG" || die "$IMG 不是有效 gzip"
+
+IMG_BYTES="$(stat -c %s "$IMG")"
+DTB_BYTES="$(stat -c %s "$DTB")"
+if [ "$IMG_BYTES" != "$EXPECT_IMG_BYTES" ]; then
+  warn "Image.gz 大小 $IMG_BYTES B ≠ 记录 $EXPECT_IMG_BYTES B（版本戳/工具链不同会变；若差很多先查内容）"
+fi
+if [ "$DTB_BYTES" != "$EXPECT_DTB_BYTES" ]; then
+  warn "rpduo.dtb 大小 $DTB_BYTES B ≠ 记录 $EXPECT_DTB_BYTES B（源文件改过？）"
+fi
+
 cp -f "$IMG" "$ART/Image.gz"
 cp -f "$DTB" "$ART/rpduo.dtb"
-[ -s "$K/System.map" ] || die "缺 kernel/System.map（depmod/调试都要用）"
-cp -f "$K/System.map" "$ART/System.map"
+cp -f "$SYS" "$ART/System.map"
 printf '%s\n' "$KREL" > "$ART/kernelrelease"
 KO_BUILT="$(find "$STAGE/lib/modules/$KREL" -name '*.ko' 2>/dev/null | wc -l)"
 
 ( cd "$ART" && sha256sum Image.gz rpduo.dtb System.map > SHA256SUMS )
 
-say "8. 结果"
 ls -lh "$ART/Image.gz" "$ART/rpduo.dtb" "$ART/System.map"
 cat "$ART/SHA256SUMS"
-echo "  kernelrelease : $KREL（uname -v = #$KBUILD_BUILD_VERSION）"
+echo "  Image.gz size : $IMG_BYTES B（记录 $EXPECT_IMG_BYTES）"
+echo "  rpduo.dtb size: $DTB_BYTES B（记录 $EXPECT_DTB_BYTES）"
+echo "  kernelrelease : $KREL（uname -v = #$KBUILD_BUILD_VERSION, $KBUILD_BUILD_TIMESTAMP）"
 echo "  模块          : $KO_BUILT 个（记录值 $EXPECT_KO，容差 ±$KO_TOL）"
 DIFF=$(( KO_BUILT > EXPECT_KO ? KO_BUILT - EXPECT_KO : EXPECT_KO - KO_BUILT ))
 if [ "$DIFF" -gt "$KO_TOL" ]; then
   warn "模块数 $KO_BUILT 与记录值 $EXPECT_KO 偏差 $DIFF > $KO_TOL —— .config 没变的话说明有驱动没编出来，先查 make 日志"
 else
-  ok "模块数 $KO_BUILT 与记录值 $EXPECT_KO 偏差 $DIFF（≤$KO_TOL，口径差异范围内）"
+  ok "模块数 $KO_BUILT 与记录值 $EXPECT_KO 偏差 $DIFF（≤$KO_TOL）"
 fi
 echo "  模块树        : $STAGE/lib/modules/$KREL"
 echo "  .config 备份  : build/kernel-config.backup（sha256=$CONF_SHA_NOW）"
 echo
 echo "下一步（在掌机上）: ./scripts/esp-update.sh --kernel \"$ART/Image.gz\" --dtb \"$ART/rpduo.dtb\""
+[ "$STAGE_ROOTFS" = 1 ] || echo "  别忘了模块：重刷镜像前同步 rootfs/usr/lib/modules/$KREL（--stage-rootfs）"

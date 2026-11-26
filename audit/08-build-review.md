@@ -1,6 +1,6 @@
 # 08 内核构建可复现性复核 + build-kernel.sh 评审
 
-- 范围：从 `kernel/` 树重建 `Image.gz` + `eliza-retroidpocket-rpduo.dtb`（+ 模块）的准确配方；`scripts/build-kernel.sh` v3（356 行 / 18,473B / 12:19:45）已逐行审，见 §9。
+- 范围：从 `kernel/` 树重建 `Image.gz` + `eliza-retroidpocket-rpduo.dtb`（+ 模块）的准确配方；`scripts/build-kernel.sh` **v4（359 行 / 18,661B / 12:23:58）**已逐行审（v3 356 行/12:19:45 是上版），见 §9。
 - 结论一句话：**配置与工具链都能钉死到可重建出功能等价的 Image.gz/DTB；但 12:19-12:23 的真编实测（同 4 个 `KBUILD_BUILD_*`、同 `LLVM=1`）产出 `Image.gz` `1a6d780f…` ≠ 设备版 `736ad80a…`，位级一致未能复现，需干净树对照定位（§4.1.1）**；模块数不是任务书说的 1578，而是 **1580**（真编后 `modules.order` 已实测 1580 行；`find *.ko` 仍数出 1582 是旧 `zstd.ko`/`zstd_compress.ko` 残留造成的假象）。仓库只补了 `build-kernel.sh` 还不足以覆盖"补丁 + 两处未记录手改 + config 合并"三件事。
 
 ---
@@ -135,8 +135,8 @@ make -C kernel ARCH=arm64 LLVM=1 -j16 Image.gz dtbs modules
 关键推断：
 
 - 差异**不是**版本串、配置、DTB、clang/LLD 版本造成的（这些全部核对为一致），而在 **`vmlinux` 的重链**：12:22:31 重新生成了 `vmlinux`、`vmlinux.unstripped`、`.tmp_vmlinux*`、`Module.symvers`、`modules.builtin.modinfo`、`scripts/module.lds`、`init/utsversion-tmp.h` 等。
-- 原因**未能定位**，存在两类候选：① 树内增量构建复用了 11-13/11-25 的陈旧对象并重链，链接上下文与原始构建不同；② 原始 #10 构建还有未记录的环境差异（本次只对齐了 4 个 `KBUILD_BUILD_*`）。
-- 要区分二者，必须用 §3 的**干净树**（tarball + 0001/0002 + BT MAC + 原版 `mgmt.c` + 原 `.config`）在同一组 4 变量下从零编一次，再比 `Image.gz` sha256。本次未做（不在只读审核权限内，且会再写盘）。**在此之前只能宣称"版本串/配置一致、功能等价"，不能宣称位级可复现。**
+- 原因**已缩小到"对象来源/构建状态"，可排除 4 个 `KBUILD_BUILD_*` 本身**：真编后 `include/generated/compile.h`（mtime 仍 16:08）与 `include/generated/utsversion.h`（mtime 仍 22:56:49）**都没有被重写**、内容与原始一致——这 4 个变量只喂这两个文件，不可能解释 Image 的代码/数据差异。实际被重编的是 **4,775 个 base `.o` + 1,580 个 `.mod.o`**（多为 11-13 旧配置遗留对象），并触发 `vmlinux` 重链（12:22:31）。即**原始 #10 Image 是从"11-13 旧对象 ∪ 11-25 新对象"的混合对象树链接出来的，这套对象状态现已不存在**；原始 sha 很可能无法由任何干净树构建复现。
+- 对照实验仍值得做：用 §3 的**干净树**（tarball + 0001/0002 + BT MAC + 原版 `mgmt.c` + 原 `.config`）在同一组 4 变量下从零编一次，比 `Image.gz` sha256——它验证的是"能否造出一个自洽、可审计的 7.3.0 内核"，而不是找回 `736ad80a…`。本次未做（不在只读审核权限内，且会再写盘）。**结论：设备内核可被"功能等价地重建"，但其原始 `Image.gz` 位级不可复现（至少不是靠对齐 4 个环境变量），根因指向 22:56 那次增量构建的对象来源不可追溯。**
 
 ### 4.2 位级不一致时怎么核对（按强度排序）
 
@@ -177,6 +177,8 @@ make -C kernel ARCH=arm64 LLVM=1 -j16 Image.gz dtbs modules
 
 补充：`.config.old`（22:08）与 `.config` 只差 35 行，其中就把 `ZSTD_COMPRESS m→y`；`CRYPTO_ZSTD` 在 `.config.old` 里已是 `=y`（更早改的）。所以"4 个模块全变内置"是误解——`crypto/zstd.ko` 与 `zstd_compress.ko` 是 11-13 旧模块，另外两个从来没编成模块。
 
+**安装实测（Lead，12:20）**：`make … modules_install INSTALL_MOD_STRIP=1 INSTALL_MOD_PATH=/tmp/stage-test` + `depmod -b /tmp/stage-test -a 7.3.0` 全过，产出 **1,580 个 .ko / 82M**——与设备 82M 同量级（设备是旧配置 1,582 个），且证实"当前配置 = 1580"这一口径在安装侧同样成立（脚本 v4 的 `EXPECT_KO=1580` 有实测支撑）。
+
 ---
 
 ## 6. `INSTALL_MOD_STRIP=1` 与 `depmod -b` 的必要性
@@ -203,7 +205,7 @@ make -C kernel ARCH=arm64 LLVM=1 -j16 Image.gz dtbs modules
 
 **重建时的一致性处理**：
 - 用 tarball 重新解压 → 应用 0001/0002 → 手工加 BT MAC 8 行（或从现 `kernel/` 拷该文件）→ `mgmt.c` 用 tarball 原版；
-- 这样得到的源码树更干净，DTB 应与现有 `6eceb25f…` 一致（DTB 只受 common.dtsi 影响），Image.gz 则因 `mgmt.c` 行号/调试信息差异**不保证位级一致**（`Image` 里不含 debug 段，理论上 `.text` 也不受影响，但 `__LINE__` 若被用于字符串/警告可能变；保险起见若要位级 sha，直接用现树原样构建）。
+- 这样得到的源码树更干净，DTB 应与现有 `6eceb25f…` 一致（DTB 只受 common.dtsi 影响）。**Image.gz 的位级一致尚未证明**：12:22 的树内重编（带着这处 `mgmt.c` 行号偏移）已产出不同的 `1a6d780f…`（§4.1.1），所以"用现树原样构建保 sha"这条也不成立；唯一能判定的是干净树 + tarball 原版 `mgmt.c` 的从零构建（§3），若它也不等于 `736ad80a…`，则原始 #10 构建还有未记录的环境差异。
 - 建议把 BT MAC 也落成 `patches/0003-…-bt-mac.patch`，否则"重建脚本"无法自动恢复这项（脚本只 application 0001/0002 就会丢蓝牙）。
 
 ---
@@ -218,16 +220,16 @@ make -C kernel ARCH=arm64 LLVM=1 -j16 Image.gz dtbs modules
 
 ## 9. build-kernel.sh 逐行评审
 
-评审对象：`scripts/build-kernel.sh` **v3，356 行 / 18,473B，mtime 2026-11-26 12:19:45**（v1 14997B/314 行、v2 15686B/321 行先后被覆盖；`bash -n` 通过）。本版最大变化：**放弃 `O=` 出树构建，改为树内（in-tree）构建**——这是在当前脏树上的唯一可行方式（P0-1 证据成立）。其余 3 条 P1 未修。评审期间（12:19 起）有真实构建进程在 `kernel/` 内执行，命令为 `KBUILD_BUILD_VERSION=10 KBUILD_BUILD_TIMESTAMP="Wed Nov 25 22:56:49 CST 2026" KBUILD_BUILD_USER=brejce KBUILD_BUILD_HOST=brejce-linux-game make ARCH=arm64 LLVM=1 -j16 Image.gz dtbs modules`；本次评审只读观察、未参与，其结果已回填 §4.1.1/§9.4。
+评审对象：`scripts/build-kernel.sh` **v4，359 行 / 18,661B，mtime 2026-11-26 12:23:58**（v1 14997B/314 行、v2 15686B/321 行、v3 18,473B/356 行先后被覆盖；`bash -n` 通过）。本版最大变化：**放弃 `O=` 出树构建，改为树内（in-tree）构建**——这是在当前脏树上的唯一可行方式（P0-1 证据成立）。v4 相比 v3 已修：`EXPECT_KO` 改 1580（:47-48）、`scripts/esp-update.sh` 已落地（12,376B/12:21，配 `esp-mount.sh`）、`.gitignore` 加 `/build/`、`find -maxdepth` 已改对。**仍未修**：P0-1（旧产物无备份、无 `--from-scratch`）、P1-1（TIMESTAMP/USER/HOST 仍不固定，且 :33 注释仍称"历史值没有文字记录"）。评审期间（12:19-12:23）有真实构建进程在 `kernel/` 内执行，命令为 `KBUILD_BUILD_VERSION=10 KBUILD_BUILD_TIMESTAMP="Wed Nov 25 22:56:49 CST 2026" KBUILD_BUILD_USER=brejce KBUILD_BUILD_HOST=brejce-linux-game make ARCH=arm64 LLVM=1 -j16 Image.gz dtbs modules`；本次评审只读观察、未参与，其结果已回填 §4.1.1/§9.4。
 
 ### 9.1 必须改（P0/P1）
 
-| # | 位置（v3 行号） | 问题 | 证据 | 修法 |
+| # | 位置（v4 行号） | 问题 | 证据 | 修法 |
 |---|---|---|---|---|
 | P0-1 | 11-17、269、282、310-317 | 树内构建**覆盖** `kernel/` 里 11-13 旧产物；且树内是增量构建，**不能证明从零可复现** | ① 覆盖范围：`vmlinux`(470M)、`System.map`、`Image.gz`、DTB、1582 个旧 `.ko`——这是仓库里唯一的旧配置产物证据（§5/§7 引用它），一旦覆盖失败/结构变化无法回退。**且已实际发生**：12:22 的重编把 `vmlinux`/`Image`/`Image.gz`/`System.map`/`Module.symvers` 覆盖掉了，原始 `Image.gz` `736ad80a…` 现在只剩本文件记录，无法再取回对照（同见 §4.1.1）。② 增量：当前 `Image.gz` 22:57 已是最新、`.config` 22:08 早于 `auto.conf` 22:08:07、对象均不旧，再跑一次大概率 `Nothing to be done`，脚本会"成功"却什么都没重编；只有本次因传了 4 个 `KBUILD_BUILD_*`（compile.h/utsversion 变化）才触发重编。③ `O=` 不可行是对的：`kernel/Makefile:678-716` 在 `building_out_of_srctree` 下由 `outputmakefile` 检查 `$(srctree)/.config`、`$(srctree)/include/config`、`$(srctree)/arch/$(SRCARCH)/include/generated`，`kernel/` 三者全有 → `*** The source tree is not clean … mrproper`；该目标被 `config/%config/archprepare/prepare` 依赖（`kernel/Makefile:762、765、1418、2221`）。 | ① 构建前把旧产物备份到 `build/kernel-old-artifacts/`（至少 `vmlinux`、`Image.gz`、`System.map`、DTB；`.ko` 可不备），并记录 sha；② 增加 `--from-scratch`：用 `kernel-v7.3.tar.gz` 解压到 `build/kernel-src`（干净树）+ 补 0001/0002 + BT MAC + `cp kernel/.config`，在干净树上做 `O=` 构建，专门用于可复现性验证（当前已证明树内重编不能复现原始 sha，见 §4.1.1）；③ 文档写明"树内增量构建 = 可操作重建，不等于可复现性证明"。 |
 | P1-1 | 24-25、31-32、81-82、186、271-273、312-316 | 仍未固定 `KBUILD_BUILD_TIMESTAMP/USER/HOST`，仍称"历史值没有文字记录" | 记录就在树里：`kernel/include/generated/utsversion.h` = `#define UTS_VERSION "#10 SMP PREEMPT Wed Nov 25 22:56:49 CST 2026"`；`kernel/include/generated/compile.h` = user `brejce`、host `brejce-linux-game`。正在跑的那次构建正是手动传了这 4 个变量；脚本默认只固定 `VERSION`（行 56）→ 默认 `uname -v` 日期变当天，无法位级复现。 | 写死默认值（env 可覆盖）：`TIMESTAMP="Wed Nov 25 22:56:49 CST 2026"`、`USER=brejce`、`HOST=brejce-linux-game`、`VERSION=10`；注释改为"记录在 include/generated/*"。 |
-| P1-2 | 19、46-47、214、287、346-352 | `EXPECT_KO=1578` + `KO_TOL=5` 掩盖真实口径 | §5 证据：应按 **1580**（1582−2，只有 zstd/zstd_compress 由 m 变 y；zram/zsmalloc 旧配置是 n）。容差 5 会让"少了 3 个模块"这类真实问题静默通过。 | `EXPECT_KO=1580`、`KO_TOL=0`（或 1），注释同步；真编后与 `modules.order` 行数对照。 |
-| P1-3 | 22-23、30、100、293、356 | 引用 `./scripts/esp-update.sh`，该文件**不存在** | `ls scripts/` 无此文件；实际 ESP 构建是 `scripts/make-gpt-image.sh`（losetup --sector-size 512 + cpio/gzip + mcopy）。部署提示悬空。 | 新增 `scripts/esp-update.sh`（需 root/loop 权限，改 ESP `/Image.gz` `/rpduo.dtb` `/initramfs-linux.img` + `loader/entries/arch.conf`）或改引用 `make-gpt-image.sh` 对应流程。 |
+| P1-2 | 19、46-48、215、287、350-355 | ~~`EXPECT_KO=1578`~~ → **v4 已修为 `EXPECT_KO=1580`**；剩余问题：`KO_TOL=5` 仍偏宽（"少了 3 个模块"会静默通过） | v4 :46-48 = 1580/±5；12:23 真编 `kernel/modules.order` = 1580 行、`modules_install` 出 1580 个 .ko（Lead 实测 82M），口径已对 | 把 `KO_TOL` 收紧到 0（或 1）；注释保留"不要用 `find *.ko` 计数（旧 zstd/zstd_compress .ko 残留会得 1582）"的提醒（v4 :16/:20 已有）。 |
+| P1-3 | 22-23、293、359 | ~~引用不存在的 `./scripts/esp-update.sh`~~ → **v4 已落地** `scripts/esp-update.sh`（12,376B/12:21）；`scripts/esp-mount.sh` 也在 | 文件存在，头部注释说明 ESP 布局/备份/校验/回滚流程；与本审计 §2 的 `/Image.gz` `/rpduo.dtb` `/loader/entries/arch.conf` 一致 | 保留；建议本审计之外再单独审 esp-update.sh（本次未逐行审，不在 task-13 范围）。 |
 
 ### 9.2 建议改（P2）
 
@@ -237,14 +239,14 @@ make -C kernel ARCH=arm64 LLVM=1 -j16 Image.gz dtbs modules
 | S-2 | 235-240 | `--apply-patches` 直接 `patch -p1 --silent <`，应用前无正向 dry-run 预检；失败可能留半应用源码。建议先 `patch -p1 --dry-run` 正向确认再应用。 |
 | S-3 | 284、291、319、353 | 模块只落 `build/kernel-staging/lib/modules/7.3.0`，脚本没有"进 rootfs/设备模块树"的步骤；设备/rootfs 是 merged-usr 的 `/usr/lib/modules/7.3.0`。esp-update 只覆盖 ESP 不覆盖 rootfs。建议加开关或明确打印 `cp -a $STAGE/lib/modules/$KREL "$ROOT/rootfs/usr/lib/modules/"` 及设备同步方式。 |
 | S-4 | 325-326 | 手工 `depmod -b "$STAGE" -a` 与 `modules_install` 内建的 `scripts/depmod.sh`（`-ae -F $OUT/System.map -b $INSTALL_MOD_PATH`）重复；幂等无害，可删或注明"保险"。 |
-| S-5 | 51-53、303 | 产物写 `build/`，但 `.gitignore` 没有 `/build/`（只有 `/kernel/ /rootfs/ /tools/ …`）→ 跑一次 `git status` 多出几 GB。建议加 `/build/`。 |
+| S-5 | 51-53、306 | ~~`.gitignore` 无 `/build/`~~ → **v4 已加**（`/build/` 与 `/.build/` 均在 .gitignore 末尾） | ✅ 已修 |
 | S-6 | 191-196 | `KREL` 读缓存 `kernel/include/config/kernel.release`（当前 7.3.0 正确）；dry-run 时可能陈旧。建议与 Makefile 版本不一致时回退计算并提示。 |
-| S-7 | 172 | `find "$K" -maxdepth 1 -name '.config.old' -o -maxdepth 1 -name '.config.orig'`：`-maxdepth` 出现在 `-name` 之后，GNU find 会打 warning（被 `2>/dev/null` 吞）。建议 `find "$K" -maxdepth 1 \( -name '.config.old' -o -name '.config.orig' \)`。 |
+| S-7 | 172 | ~~`find -maxdepth` 位置 warning~~ → **v4 已改**（当前脚本无该行，改用 `[ -f ... ]` 直接判断） | ✅ 已修 |
 | S-8 | 123 | `JOBS` 校验允许 0（`make -j0` 报错）；建议 `[ "$JOBS" -ge 1 ]`。 |
 | S-9 | 340 | 只存 `SHA256SUMS`，未与期望值比较。固定 4 个 `KBUILD_BUILD_*` 后 `Image.gz` 期望 `736ad80a…`、DTB 期望 `6eceb25f…`（DTB 只受 common.dtsi 影响，确定性高；Image 位级一致性待真编验证）。建议加可选 `--expect-sha` 作为验收。 |
 | S-10 | 182-184 | 关键 CONFIG 只查 `CC_IS_CLANG/LLD_VERSION/MODULES`；建议加 `QCOM_OCMEM=y`、`ATH12K=m`、`DRM_MSM=y`（README §1 的两个坑，配错会静默降级/链接失败）。 |
 
-### 9.3 评审门槛逐条对照（v3）
+### 9.3 评审门槛逐条对照（v4）
 
 | 门槛 | 结果 |
 |---|---|
@@ -257,11 +259,13 @@ make -C kernel ARCH=arm64 LLVM=1 -j16 Image.gz dtbs modules
 | `INSTALL_MOD_STRIP=1`、`INSTALL_MOD_PATH`、`System.map`/depmod | ⚠️ strip ✅（行 321）、depmod ✅（行 326）、System.map ✅（行 335）；`INSTALL_MOD_PATH=$STAGE` 不是 `rootfs/usr`（S-3） |
 | `-j $(nproc)` | ✅ 行 50/317 |
 | 避免原地构建污染 | ❌ 已改为树内（P0-1 的取舍：可行但破坏旧产物、无法证明从零可复现） |
-| 成功后核对 sha/模块数（1580） | ⚠️ 打印模块数 ✅（行 338/346），常量错+容差过宽（P1-2）；sha 只存档未比期望（S-9） |
+| 成功后核对 sha/模块数（1580） | ✅ 模块数常量已改 1580、打印与容差检查（行 347-355，S-9 的"与期望 sha 比较"仍未做）；`modules.order`/staging 计数口径正确 |
+| dry-run 是否写盘 | ✅ 无写盘副作用：`DRY=1` 在行 299-301 直接 exit，早于 `mkdir -p build`（行 306）与任何 `cp`；只做 `patch -R --dry-run`、`find`、`stat` 和可选 `ssh rpduo` 只读查询（BatchMode/5s 超时，`--no-device` 可跳过）。唯一注意：dry-run 不创建 `build/`，`base/build/` 不存在时 `ls build` 会让人误以为构建过 |
 
 ### 9.4 小结
 
-- v3 把"不可行的 `O=` 方案"改成"可行的树内方案"，方向正确；但缺少可复现性审计的关键一环：树内增量构建靠 mtime 判定，无法从头证明可复现，并会覆盖仓库里唯一的旧产物证据（vmlinux/Image.gz/System.map/DTB/1582 .ko，均已在本文件 §5/§7 记录）。
-- 评审期间（12:19 起）确有真实构建在 `kernel/` 内执行，且命令行手动传对了 4 个 `KBUILD_BUILD_*`——这正是 §4.1 的位级复现条件。本次审核只读观察、未等结果；若该构建产出 `Image.gz` sha256 仍为 `736ad80a…`、模块数 1580，则"位级可复现"从理论变实测（建议 Lead 用 `sha256sum` 与 `modules.order` 行数核对后回填本节）。
-- 结论：脚本修完 P1-1/P1-2/P1-3 + P0-1 的"旧产物备份 / --from-scratch"后可作为配方入口；当前版本对"能重建出功能等价 Image.gz"够用，对"审计级可复现性"不够。
-- 本次审核**未执行任何构建**（纪律：不 make/不写 kernel/），位级 sha 一致仍属"理论 + 核对方法已给"（§4.1/4.2），不是本次实测结论。
+- v4 把"不可行的 `O=` 方案"改成"可行的树内方案"，方向正确，并已修 P1-2（1580）、P1-3（esp-update.sh 落地）、S-5/S-7；仍未修 P0-1（旧产物无备份、无 `--from-scratch`）、P1-1（TIMESTAMP/USER/HOST 不固定，:33 注释仍称"历史值没有文字记录"）、S-1（depmod 不在工具检查里）、S-3（模块不进 rootfs/usr/lib/modules）。树内增量构建靠 mtime 判定，无法从头证明可复现，并已实际覆盖仓库里唯一的旧产物证据（vmlinux/Image.gz/System.map/DTB，§4.1.1）。
+- 评审期间（12:19 起）的真实构建已完成，结果见 §4.1.1：`Image.gz` = `1a6d780f…`（17,495,530B）**≠ 原始 `736ad80a…`**，`Image` `306bafb3…` 也 ≠ 原始；版本串/配置/DTB 全部一致。→ **即使 4 个 `KBUILD_BUILD_*` 全对齐，树内增量构建也不能复现原 sha**，P0-1 的"树内增量 ≠ 可复现性证明"从推断变为实测证据。要判定是树脏还是原始环境未记录，必须做 `--from-scratch` 干净树对照。
+- `modules.order` 已实测 **1580** 行（P1-2 定稿依据）；但 `find kernel -name '*.ko'` 仍 1582，脚本若按 `.ko` 计数会误报，必须按 `modules.order`/staging 计数（§5 陷阱）。
+- 结论：脚本修完 **P1-1（固定 4 个版本戳默认值）+ P0-1（旧产物备份 / --from-scratch）+ S-3（模块进 rootfs/usr/lib/modules）+ S-1（depmod 检查）+ S-2（--apply-patches 正向预检）**后可作为配方入口；当前 v4 对"能重建出功能等价 Image.gz + 模块"已够用，对"审计级可复现性"不够。
+- 本次审核**未亲自执行任何构建**（纪律：不 make/不写 kernel/）；12:19-12:23 的构建由 Lead/scripts-fixer 执行，我只读核对产物（`sha256sum`、`stat`、`modules.order`、`utsversion.h`、源码 mtime）。位级 sha 一致**未复现**，现为"待干净树验证"，不再是纯理论（§4.1.1）。
