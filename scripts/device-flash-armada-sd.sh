@@ -36,7 +36,9 @@ while (( $# )); do
   esac; shift
 done
 
-(( EUID == 0 )) || die "需要 root（sudo bash $0 ...）"
+if (( DRY_RUN == 0 )); then
+  (( EUID == 0 )) || die "需要 root（sudo bash $0 ...）；只看计划可用 --dry-run（不需要 root）"
+fi
 [[ -n "$IMG" ]] || { IMG=$(ls -t "$HOME"/armada-*.img.gz /home/*/armada-*.img.gz 2>/dev/null | head -1 || true); }
 [[ -n "$IMG" && -f "$IMG" ]] || die "找不到镜像（--image <file.img.gz>）"
 [[ "$TARGET" == /dev/mmcblk* ]] || die "目标必须是 /dev/mmcblk*（沙盒保护：拒绝 $TARGET）"
