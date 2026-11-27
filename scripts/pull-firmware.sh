@@ -47,9 +47,9 @@ for src in /vendor/firmware/wlan /vendor/firmware/ath12k /vendor/firmware/qca; d
     adb pull "$src" . 2>&1 | tail -1
   fi
 done
-# 各类可能相关的单文件
+# 各类可能相关的单文件（adsp/cdsp/zap 是仓库 firmware/qcom 里那批的音视频 DSP 固件）
 fortune_files=$(adb shell 'ls /vendor/firmware/ 2>/dev/null' | tr -d '\r' | grep -iE \
-  'wcn7|amss|m3\.bin|board-2|bdwlan|q6_fw|iu_fw|wpss|evass|adspr|adsps|adspua|gen71700|gen70e00|aw883xx')
+  'wcn7|amss|m3\.bin|board-2|bdwlan|q6_fw|iu_fw|wpss|evass|adsp|cdsp|zap|gen71700|gen70e00|aw883xx')
 for f in $fortune_files; do
   adb pull "/vendor/firmware/$f" . 2>&1 | tail -1
 done
