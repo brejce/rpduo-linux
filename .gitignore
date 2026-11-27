@@ -20,6 +20,15 @@
 # 设备二进制备份（161MB niri-duo 等，防 eMMC 坏的本地副本，但不进 git）
 /rootfs-overlay/local-bin/
 
+# ===== 外部/第三方资源：一律不入库，脚本拉到本地再用（见 README「外部资源」）=====
+/firmware/
+/rootfs-overlay/files/home/brejce/duopad
+/rootfs-overlay/files/usr/share/kbd/consolefonts/
+/mesa-PKGBUILD-x86.ref
+# duopad 子项目：构建产物与由 MapleMono TTF 生成的位图字模
+/duopad/build/
+/duopad/src/font_maple.h
+
 # ===== 本机/敏感 =====
 .env
 *.log

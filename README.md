@@ -5,6 +5,8 @@ Arch Linux ARM 桌面：双屏 niri、双触屏分离、扬声器、WiFi/蓝牙�
 
 > 本仓库**只保留 3 份文档**（2026-11-26 整合）：本文是索引，`手册.md` 是唯一技术事实源，
 > `审核报告.md` 是 2026-11-26 的全量审核 + 执行记录。历史稿已并入并标注，不再单独维护。
+> `duopad/` 子项目自带 `README.md` / `MANUAL.md`。
+> **厂商固件、预编译二进制等外部资源不入库**，见下文「外部资源」。
 
 ## 从这里开始
 
@@ -41,13 +43,30 @@ Arch Linux ARM 桌面：双屏 niri、双触屏分离、扬声器、WiFi/蓝牙�
 | `patches/` | 内核补丁 ×3（0001/0002 扬声器、0003 BT MAC）+ `niri-duo.patch`(208 行)；总表见手册 §9.5 | 11 KB |
 | `scripts/` | 29 个脚本（备份、镜像、风扇、性能、固件、内核/ESP 构建、设备侧修复…），清单见手册 §10 | 189 KB |
 | `config/` | `duo-arch.config`（190 条补充 CONFIG） | 8 KB |
+| `duopad/` | 下屏屏幕键盘 + 触摸板源码（C++/Wayland，交叉编译成 aarch64），文档见 `duopad/README.md` | 384 KB |
 | `backups/stock/` | 原厂分区镜像 111 个 `.img` + `disk-sd?-head.bin` + `partitions.txt` | 16 GB |
 | `backups/apps-20261125-full/` | 14 个 Android app 的 APK + 数据（33 项校验全过） | 2.1 GB |
 | `backups/fw-extract/` | 抽出的原厂固件（839 文件，参考用） | 192 MB |
 | `downloads/` | 当前可用镜像 `rpduo-safe.img`(4.57 GB) + 源码 tarball；删除记录见 `DELETED-20261126.md` | 5.2 GB |
 | `kernel/` | `RetroidPocket/linux` `retroidpocket/v7.3` 源码 + 构建产物（未入库 git） | 9.5 GB |
 | `sysroot/` / `rootfs/` | 交叉编译 sysroot / ALARM rootfs（镜像基底） | 2.3 GB / 3.3 GB |
-| `firmware/` | 固件暂存树（**仅供参考，部署以 `rootfs/` 内为准**） | 38 MB |
+| `firmware/` | 固件暂存树（**仅供参考，部署以 `rootfs/` 内为准；厂商二进制不入库**） | 38 MB |
+
+## 外部资源（不入库，脚本拉到本地）
+
+仓库只放文本层（配置、脚本、补丁、文档、duopad 源码）。厂商固件、预编译二进制、
+交叉 sysroot/rootfs、镜像等第三方或可重建的东西一律 `.gitignore`，按下面方式在本地补齐：
+
+| 资源 | 落地路径 | 怎么来 |
+|---|---|---|
+| Qualcomm/厂商固件 | `firmware/qcom/`、`rootfs/usr/lib/firmware/` | `bash scripts/pull-firmware.sh`（adb 从 Android `/vendor` 抽，手动摆到 DTS 路径）；WCN7750 的 ath12k 用 `bash scripts/fetch-armada-firmware.sh` |
+| 交叉 sysroot / ALARM rootfs / 内核源码 | `sysroot/`、`rootfs/`、`kernel/` | 手册 §5 |
+| 镜像、源码 tarball | `downloads/` | 手册 §5 |
+| duopad 二进制 | `rootfs-overlay/files/home/brejce/duopad` | `cd duopad && cmake -B build && cmake --build build`，再 `scp build/duopad` 到设备 |
+| duopad 点阵字模 | `duopad/src/font_maple.h` | `bash duopad/tools/gen-font.sh <MapleMono-NF-CN-Regular.ttf>` |
+| 控制台字体 | `rootfs-overlay/files/usr/share/kbd/consolefonts/maple-16x32.psf.gz` | `python3 scripts/make-tty-font.py --font <ttf> --out <psf.gz> --cell 16x32` |
+| `niri-duo` 构建产物 | `rootfs-overlay/local-bin/` | `bash scripts/build-niri.sh` |
+| Mesa PKGBUILD 参考 | （已移出仓库） | 原文见 Arch/ALARM 官方仓库，仅作对照，见 `audit/07-firmware-mesa.md` |
 
 ## 常用入口
 

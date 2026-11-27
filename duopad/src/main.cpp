@@ -1,0 +1,453 @@
+// duopad：下屏分裂键盘 + 触摸板。画在 DSI-2 上，按键经 uinput 打到上屏焦点窗口，
+// 下屏触摸自己读 evdev 并 EVIOCGRAB 独占（不依赖 compositor 的触摸路由）。
+#include <poll.h>
+#include <unistd.h>
+
+#include <algorithm>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <ctime>
+#include <string>
+#include <vector>
+
+#include "evdev.h"
+#include "input/haptics.h"
+#include "input/touch_evdev.h"
+#include "input/uinput_device.h"
+#include "input/uinput_mouse.h"
+#include "keys.h"
+#include "layout.h"
+#include "render.h"
+#include "touchpad.h"
+#include "wayland.h"
+
+namespace {
+
+constexpr int WIDTH = 1280;
+constexpr int HEIGHT = 960;
+constexpr int64_t LONG_PRESS_MS = 400;  // 长按多久开始连发 / 直出副标签
+constexpr int64_t REPEAT_MS = 55;       // 连发间隔
+constexpr int HAPTIC_KEY_MS = 45;       // 按键振动时长（照 splitkey 的「中」档）
+constexpr int HAPTIC_TAP_EXTRA_MS = 6;  // 触摸板点击略长一点，区分「手势」和「按键」
+// 下屏触摸屏的 evdev 设备名（DUOPAD_TOUCH_NAME 可覆盖）
+constexpr const char* TOUCH_NAME = "bottom_touchscreen";
+
+int64_t now_ms() {
+    timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
+struct Press {
+    int id;
+    const Key* key;
+    float x, y;       // 最后一次触摸位置，抬起时用它判断还按在原键上
+    int64_t next_ms;  // 0 = 没有定时任务
+    bool long_fired;
+};
+
+// 按住会连发的键：空格 / ⌫ / 方向键（照 splitkey KeyboardView.repeatable）
+bool repeatable(const KeySpec& spec) {
+    if (spec.action.kind == ActionKind::Char) return spec.action.ch == ' ';
+    if (spec.action.kind != ActionKind::Key) return false;
+    switch (spec.action.code) {
+        case EV_BACKSPACE:
+        case EV_DELETE:
+        case EV_LEFT:
+        case EV_RIGHT:
+        case EV_UP:
+        case EV_DOWN:
+            return true;
+        default:
+            return false;
+    }
+}
+
+class App {
+public:
+    bool init(const std::string& output_name, int width, int height);
+    void run();
+
+private:
+    void down(int id, float x, float y);
+    void motion(int id, float x, float y);
+    void up(int id);
+    void cancel();
+    void toggle_pad_expanded();
+    void tick();
+    int next_timeout_ms() const;
+    void fire(const Key* key);
+    void draw();
+    std::vector<const Key*> pressed_keys() const;
+    Press* find_press(int id);
+
+    Wayland wl_;
+    Layout layout_;
+    input::UinputDevice uinput_;  // 一台设备同时当键盘和鼠标
+    Keyboard kbd_{uinput_};
+    input::UinputMouse mouse_{uinput_};
+    input::TouchEvdev touch_;  // 独占下屏触摸；打不开就退回 wl_touch
+    Touchpad touchpad_;
+    input::Haptics haptic_;  // aw86927 马达；打不开就是没振动，照常跑
+    int haptic_ms_ = 0;      // 0 = 关闭（DUOPAD_HAPTIC_MS=0）
+    std::vector<Press> presses_;
+};
+
+bool App::init(const std::string& output_name, int width, int height) {
+    if (!wl_.connect()) return false;
+
+    wl_output* output = wl_.find_output(output_name);
+    if (output == nullptr) {
+        std::fprintf(stderr, "duopad: 找不到输出 %s，可用输出：\n", output_name.c_str());
+        for (const auto& info : wl_.outputs()) {
+            std::fprintf(stderr, "  %s\n", info->name.empty() ? "(unnamed)" : info->name.c_str());
+        }
+        return false;
+    }
+
+    if (!wl_.create_surface(output, width, height)) {
+        std::fprintf(stderr, "duopad: 创建 layer surface 失败\n");
+        return false;
+    }
+    if (!uinput_.open()) {
+        std::fprintf(stderr, "duopad: 初始化 uinput 设备失败（/dev/uinput 权限？）\n");
+        return false;
+    }
+    touchpad_.attach(&layout_, &mouse_, &kbd_);
+    touchpad_.on_click = [this] {
+        if (haptic_ms_ > 0) haptic_.play(now_ms(), haptic_ms_ + HAPTIC_TAP_EXTRA_MS);
+    };
+
+    const char* haptic_env = std::getenv("DUOPAD_HAPTIC_MS");
+    haptic_ms_ = haptic_env != nullptr ? std::atoi(haptic_env) : HAPTIC_KEY_MS;
+    if (haptic_ms_ < 0) haptic_ms_ = 0;
+    if (haptic_ms_ > 0) {
+        if (haptic_.open()) {
+            std::fprintf(stderr, "duopad: 按键振动 %s（%dms，DUOPAD_HAPTIC_MS 可调）\n",
+                         haptic_.path().c_str(), haptic_ms_);
+        } else {
+            std::fprintf(stderr, "duopad: 没有振动设备（aw86927-haptics），按键反馈关闭\n");
+        }
+    }
+
+    const char* touch_name_env = std::getenv("DUOPAD_TOUCH_NAME");
+    const std::string touch_name = touch_name_env ? touch_name_env : TOUCH_NAME;
+    if (touch_.open(touch_name)) {
+        std::fprintf(stderr, "duopad: 独占触摸 %s（%s）\n", touch_.path().c_str(),
+                     touch_name.c_str());
+        touch_.set_surface_size(width, height);
+        touch_.on_down = [this](int id, float x, float y) { down(id, x, y); };
+        touch_.on_move = [this](int id, float x, float y) { motion(id, x, y); };
+        touch_.on_up = [this](int id) { up(id); };
+        touch_.on_cancel = [this] { cancel(); };
+    } else {
+        // 退回 compositor 的触摸路由：能用，但多指可能被 niri 甩到别的输出上
+        std::fprintf(stderr,
+                     "duopad: 退回 compositor 的 wl_touch 路径（多指可能被路由到上屏，"
+                     "见 README「为什么自己读 evdev」）\n");
+        wl_.on_touch_down = [this](int id, float x, float y) { down(id, x, y); };
+        wl_.on_touch_motion = [this](int id, float x, float y) { motion(id, x, y); };
+        wl_.on_touch_up = [this](int id) { up(id); };
+        wl_.on_touch_cancel = [this] { cancel(); };
+    }
+
+    wl_.on_configure = [this](int w, int h) {
+        cancel();  // 布局重算会让 Key 指针和触摸坐标一起失效
+        layout_.recompute(w, h);
+        touch_.set_surface_size(w, h);
+        draw();
+    };
+    return true;
+}
+
+void App::run() {
+    while (wl_.running) {
+        if (!wl_.begin_poll()) break;
+
+        pollfd fds[2];
+        nfds_t count = 0;
+        fds[count++] = pollfd{wl_.fd(), POLLIN, 0};
+        const bool has_touch = touch_.ok();
+        if (has_touch) fds[count++] = pollfd{touch_.fd(), POLLIN, 0};
+
+        const int ready = ::poll(fds, count, next_timeout_ms());
+        const bool wl_readable = ready > 0 && (fds[0].revents & POLLIN) != 0;
+        if (!wl_.end_poll(wl_readable)) break;
+
+        // evdev 可读就一次读到 EAGAIN，期间不阻塞 wayland
+        if (ready > 0 && has_touch && (fds[1].revents & POLLIN)) touch_.drain();
+        if (ready > 0 && has_touch && (fds[1].revents & (POLLERR | POLLHUP))) {
+            std::fprintf(stderr, "duopad: 触摸设备出错，停止使用（键盘照常，重启程序可重试）\n");
+            touch_.close();
+            cancel();
+        }
+        if (ready > 0 && (fds[0].revents & (POLLERR | POLLHUP))) wl_.running = false;
+
+        tick();
+    }
+}
+
+Press* App::find_press(int id) {
+    auto it = std::find_if(presses_.begin(), presses_.end(),
+                           [id](const Press& p) { return p.id == id; });
+    return it == presses_.end() ? nullptr : &*it;
+}
+
+void App::down(int id, float x, float y) {
+    // 放大/缩小按钮先于一切手势判定，否则会被当成点按（TouchpadView 同序）
+    if (layout_.in_zoom_button(x, y)) {
+        if (haptic_ms_ > 0) haptic_.play(now_ms(), haptic_ms_);  // 按下就震，不等抬起
+        toggle_pad_expanded();
+        return;
+    }
+
+    const Key* key = layout_.hit(x, y);
+    if (key != nullptr) {
+        Press press{id, key, x, y, 0, false};
+        if (key->spec->sub != nullptr || repeatable(*key->spec)) {
+            press.next_ms = now_ms() + LONG_PRESS_MS;
+        }
+        if (haptic_ms_ > 0) haptic_.play(now_ms(), haptic_ms_);  // 按下就震（抬手再震会滞后）
+        presses_.push_back(press);
+        draw();
+        return;
+    }
+
+    if (touchpad_.accepts(x, y)) touchpad_.down(id, x, y);
+}
+
+void App::motion(int id, float x, float y) {
+    if (Press* press = find_press(id)) {
+        press->x = x;
+        press->y = y;
+        return;
+    }
+    touchpad_.move(id, x, y);
+}
+
+void App::up(int id) {
+    Press* found = find_press(id);
+    if (found == nullptr) {
+        touchpad_.up(id);
+        return;
+    }
+    const Press press = *found;  // 可能是最后一个元素，先拷一份
+    presses_.erase(presses_.begin() + (found - presses_.data()));
+
+    // 只有抬起时还落在按下的那个键上才触发
+    const Key* key = layout_.hit(press.x, press.y);
+    if (!press.long_fired && key != nullptr && key == press.key) fire(key);
+    draw();
+}
+
+void App::cancel() {
+    presses_.clear();
+    touchpad_.cancel();
+    draw();
+}
+
+void App::toggle_pad_expanded() {
+    presses_.clear();
+    touchpad_.cancel();
+    layout_.toggle_pad_expanded();
+    draw();
+}
+
+void App::tick() {
+    haptic_.tick(now_ms());
+    touchpad_.tick();
+
+    const int64_t now = now_ms();
+    bool changed = false;
+    for (size_t i = 0; i < presses_.size(); ++i) {
+        Press& p = presses_[i];
+        if (p.next_ms == 0 || now < p.next_ms) continue;
+        if (!p.long_fired) {
+            p.long_fired = true;
+            if (p.key->spec->sub != nullptr) {  // 字母键长按直出副标签，不连发
+                kbd_.send_char(p.key->spec->sub[0]);
+                p.next_ms = 0;
+                changed = true;
+                continue;
+            }
+        }
+        const Key* key = p.key;  // 换层 / 全屏触摸板会清空 presses_，之后不能再碰 p
+        fire(key);
+        if (i >= presses_.size() || presses_[i].key != key) break;
+        presses_[i].next_ms = now + REPEAT_MS;
+        changed = true;
+    }
+    if (changed) draw();
+}
+
+int App::next_timeout_ms() const {
+    int best = touchpad_.next_timeout_ms();
+    const int haptic_wait = haptic_.next_timeout_ms(now_ms());
+    if (haptic_wait >= 0 && (best < 0 || haptic_wait < best)) best = haptic_wait;
+    const int64_t now = now_ms();
+    for (const Press& p : presses_) {
+        if (p.next_ms == 0) continue;
+        int64_t delay = p.next_ms - now;
+        if (delay < 0) delay = 0;
+        if (best < 0 || delay < best) best = static_cast<int>(delay);
+    }
+    return best;  // -1 = 一直等事件
+}
+
+void App::fire(const Key* key) {
+    const Action action = key->spec->action;  // 换层/换几何会重算布局，按值拿一份
+    switch (action.kind) {
+        case ActionKind::Char:
+            kbd_.send_char(action.ch);
+            break;
+        case ActionKind::Key:
+            kbd_.send_keycode(action.code);
+            break;
+        case ActionKind::Mod:
+            kbd_.tap_mod(action.mod);
+            break;
+        case ActionKind::Layer:
+            presses_.clear();
+            layout_.set_layer(action.layer);
+            break;
+        case ActionKind::PadToggle:
+            toggle_pad_expanded();
+            break;
+        case ActionKind::Exit:
+            wl_.running = false;
+            break;
+        case ActionKind::None:
+            break;
+    }
+}
+
+std::vector<const Key*> App::pressed_keys() const {
+    std::vector<const Key*> keys;
+    for (const Press& p : presses_) {
+        if (p.key != nullptr) keys.push_back(p.key);
+    }
+    return keys;
+}
+
+void App::draw() {
+    Canvas* canvas = wl_.begin_frame();
+    if (canvas == nullptr) return;
+    render_ui(*canvas, layout_, kbd_.mods(), pressed_keys());
+    wl_.present();
+}
+
+void usage() {
+    std::fprintf(stderr,
+                 "用法: duopad [--output NAME] [--list-outputs] [--probe-touch] [--probe-haptics]\n"
+                 "  --output NAME   画在哪个输出上，默认 DSI-2\n"
+                 "  --list-outputs  只列出输出名后退出\n"
+                 "  --probe-touch   只查下屏触摸设备（evdev 节点 + abs 范围）后退出，"
+                 "不需要 compositor\n"
+                 "                  设备名默认 %s，可用 DUOPAD_TOUCH_NAME 覆盖\n"
+                 "  --probe-haptics 只查振动马达（aw86927-haptics）并振三下后退出\n"
+                 "                  时长用 DUOPAD_HAPTIC_MS 调（默认 %dms，0 = 关闭）\n",
+                 TOUCH_NAME, HAPTIC_KEY_MS);
+}
+
+// --probe-touch：按名字找触摸设备并打印 evdev 节点与 abs 范围。
+// 找不到就把现有输入设备列出来，方便用 DUOPAD_TOUCH_NAME 指定正确的名字。
+int probe_touch() {
+    const char* env = std::getenv("DUOPAD_TOUCH_NAME");
+    const std::string want = env ? env : TOUCH_NAME;
+    const std::vector<input::TouchDeviceInfo> found = input::find_touch_devices(want);
+    int unreadable = 0;
+    for (const input::TouchDeviceInfo& info : found) {
+        if (!info.readable) ++unreadable;
+    }
+    if (found.empty()) {
+        std::printf("未找到 name=\"%s\"\n", want.c_str());
+        std::printf("现有输入设备（用 DUOPAD_TOUCH_NAME=<name> 指定）：\n");
+        for (const input::TouchDeviceInfo& info : input::scan_input_devices()) {
+            std::printf("  %s name=\"%s\"\n", info.path.c_str(), info.name.c_str());
+        }
+        return 2;
+    }
+    for (const input::TouchDeviceInfo& info : found) {
+        if (!info.readable) {
+            std::printf("path=%s name=\"%s\" 打不开（当前用户不在 input 组？）\n",
+                        info.path.c_str(), info.name.c_str());
+            continue;
+        }
+        std::printf("path=%s name=\"%s\" ABS_MT_POSITION_X=%d..%d ABS_MT_POSITION_Y=%d..%d "
+                    "protocol=%s\n",
+                    info.path.c_str(), info.name.c_str(), info.x_min, info.x_max, info.y_min,
+                    info.y_max, info.protocol_b ? "B" : "unknown");
+    }
+    // 0 = 能找到且打得开，1 = 找到了但打不开（多半是没加进 input 组），2 = 没找到
+    return unreadable == static_cast<int>(found.size()) ? 1 : 0;
+}
+
+// --probe-haptics：确认节点、FF_RUMBLE 能力和 effect 上传，然后真振三下
+// （间隔 400ms，方便人确认到底是哪一下在响）。返回 0 = 硬件链路通了。
+int probe_haptics() {
+    input::Haptics haptic;
+    if (!haptic.open()) {
+        std::printf("没找到可用的振动设备（aw86927-haptics）\n");
+        return 1;
+    }
+    std::printf("path=%s FF_RUMBLE=ok 振三下（各 %dms，间隔 400ms）\n", haptic.path().c_str(),
+                HAPTIC_KEY_MS);
+    for (int i = 0; i < 3; ++i) {
+        haptic.play(now_ms(), HAPTIC_KEY_MS);
+        const int64_t end = now_ms() + 400;
+        while (now_ms() < end) {
+            haptic.tick(now_ms());
+            ::usleep(5000);
+        }
+    }
+    return 0;
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+    std::string output_name = "DSI-2";
+    bool list_outputs = false;
+    bool probe = false;
+    bool probe_haptic = false;
+
+    for (int i = 1; i < argc; ++i) {
+        const std::string arg = argv[i];
+        if (arg == "--list-outputs") {
+            list_outputs = true;
+        } else if (arg == "--probe-touch") {
+            probe = true;
+        } else if (arg == "--probe-haptics") {
+            probe_haptic = true;
+        } else if (arg == "--output" && i + 1 < argc) {
+            output_name = argv[++i];
+        } else if (arg.rfind("--output=", 0) == 0) {
+            output_name = arg.substr(std::strlen("--output="));
+        } else if (arg == "-h" || arg == "--help") {
+            usage();
+            return 0;
+        } else {
+            std::fprintf(stderr, "duopad: 不认识的参数 %s\n", arg.c_str());
+            usage();
+            return 2;
+        }
+    }
+
+    if (probe) return probe_touch();  // 不需要 compositor
+    if (probe_haptic) return probe_haptics();
+
+    if (list_outputs) {
+        Wayland wl;
+        if (!wl.connect()) return 1;
+        for (const auto& info : wl.outputs()) {
+            std::printf("%s\n", info->name.empty() ? "(unnamed)" : info->name.c_str());
+        }
+        return 0;
+    }
+
+    App app;
+    if (!app.init(output_name, WIDTH, HEIGHT)) return 1;
+    app.run();
+    return 0;
+}

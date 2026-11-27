@@ -54,7 +54,7 @@
 /home/brejce/.config/systemd/user/graphical-session.target.wants/dms.service	777	-	symlink -> /usr/lib/systemd/user/dms.service; 用户会话里启用 dms（包 dux-shell 提供）
 /home/brejce/.config/systemd/user/graphical-session.target.wants/duopad.service	777	-	symlink -> /home/brejce/.config/systemd/user/duopad.service; 用户会话里启用 duopad
 /home/brejce/.config/systemd/user/niri.service	777	-	symlink -> /dev/null; mask 系统 stock niri.service，防止 graphical-session.target 另起一个 compositor
-/home/brejce/duopad	755	2a74586e7b6cc6a7fa38bed218a64c20c2febf8ecaea212056c5c52e6873c267	duopad 二进制（下屏屏幕键盘，sha 2a74586e…；源码在宿主 Project/duopad）
+/home/brejce/duopad	755	2a74586e7b6cc6a7fa38bed218a64c20c2febf8ecaea212056c5c52e6873c267	duopad 二进制（下屏屏幕键盘；源码在 duopad/，本机编译后 scp 过来；默认不入库，见 README「外部资源」）
 /usr/local/bin/cursor-home.py	755	ef36e826e5aba2e922cad9d6c9574685d7bf8671c9ad04d2d8f49d524e247373	uinput 虚拟鼠标：启动后把光标归位到上屏（含 BTN_LEFT 修复版）
 /usr/local/bin/fan-autod	755	411f51febac24d25e962b6d3de4de5b01cab5ef460cbc73ccbbf673199d4365b	风扇自动控制守护（5s 一次按温度 0/1/3/5/7 档）
 /usr/local/bin/fan.sh	755	9baec010098f16597b40d3ce42f14c4338e0a873508ef2bd05818b5b56ad975b	风扇手动档位/状态（7 档；写 /sys 与 /run/fan-mode）
@@ -64,5 +64,5 @@
 /usr/share/alsa/ucm2/RetroidPocket/ELIZA/ELIZA-RetroidPocket-I2S.conf	644	75d2d0ac4ed752eb8605e7621b185ef15aa17d01cecb613fad36fb8356838ee7	UCM 声卡定义（ELIZA / RetroidPocket I2S）
 /usr/share/alsa/ucm2/RetroidPocket/ELIZA/HiFi.conf	644	b74e1e19ddb35cec50da2c1595e420cc207c75c082cf45aadbfcbe72635e0fcf	UCM HiFi：Speaker hw:0,0 / Headphones hw:0,1 / Mic hw:0,2,3
 /usr/share/alsa/ucm2/conf.d/eliza/ELIZA-RetroidPocket-I2S.conf	777	-	symlink -> ../../RetroidPocket/ELIZA/ELIZA-RetroidPocket-I2S.conf; UCM 注册入口（相对 symlink）
-/usr/share/kbd/consolefonts/maple-16x32.psf.gz	644	72e406719e31f0d2ced46c6c53ac1cf75556f6dc88ec25a30a604f0e3310afe0	tty 中文字体（vconsole.conf 的 FONT 指向它）
+/usr/share/kbd/consolefonts/maple-16x32.psf.gz	644	72e406719e31f0d2ced46c6c53ac1cf75556f6dc88ec25a30a604f0e3310afe0	tty 中文字体（vconsole.conf 的 FONT 指向它；scripts/make-tty-font.py 生成，不入库）
 /usr/share/wayland-sessions/niri-duo.desktop	644	6dcc319f49ad92fc5d2beed8f3c0086eacf8a34889fd307e773b77dea966d403	wayland 会话 "Niri Duo"（ly 的 auto_login_session 按 Name 精确匹配）

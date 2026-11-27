@@ -1,0 +1,2 @@
+# duopad 用 uinput 模拟真键盘/鼠标：/dev/uinput 默认 root:root 0600，普通用户打不开。
+KERNEL=="uinput", SUBSYSTEM=="misc", GROUP="input", MODE="0660"
