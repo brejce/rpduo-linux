@@ -59,6 +59,19 @@ if [[ $MODE == check || $MODE == full ]]; then
     say "缺：${miss[*]}"
     [[ $MODE == check ]] && die "缺依赖；sudo bash $0 会自动装（meson ninja gobject-introspection intltool + 运行时库）"
     say "安装依赖（pacman，约 60–80 MB）…"
+    # 镜像 db 比文件新的问题（bfsu 上 xapp/python-markdown/nemo 的 tarball 404）：
+    # 切到清华/中科大镜像并刷新 db。原 mirrorlist 自动备份，可随时还原。
+    ML=/etc/pacman.d/mirrorlist
+    if ! grep -q "mirrors.tuna.tsinghua.edu.cn/archlinuxarm" "$ML" 2>/dev/null; then
+      cp -a "$ML" "$ML.bak-$(date +%Y%m%d-%H%M%S)" 2>/dev/null || true
+      cat > "$ML" <<'ML_EOF'
+# Arch Linux ARM 镜像（device-install-nemo-patched.sh 自动写入；原文件已备份为 mirrorlist.bak-*）
+Server = https://mirrors.tuna.tsinghua.edu.cn/archlinuxarm/$arch/$repo
+Server = https://mirrors.ustc.edu.cn/archlinuxarm/$arch/$repo
+ML_EOF
+      say "已切换 ALARM 镜像为 tuna/ustc（原 mirrorlist 已备份）"
+    fi
+    pacman -Syy --noconfirm || die "刷新 pacman 数据库失败"
     # 注意：不装系统 nemo 包（镜像里 6.8.4-3 的 tarball 常 404，而且我们要的是自己编的 6.6.4 补丁版）。
     # 只装「构建工具 + 补丁版 nemo 的运行时/头文件依赖」。
     pacman -S --needed --noconfirm \
