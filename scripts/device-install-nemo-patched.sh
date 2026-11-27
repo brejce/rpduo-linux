@@ -51,14 +51,14 @@ say "目标：$PREFIX/bin/nemo（分支 $BRANCH），源码 $SRC，用户 $TARGE
 if [[ $MODE == check || $MODE == full ]]; then
   say "检查构建/运行依赖…"
   miss=()
-  for t in meson ninja gcc pkg-config git g-ir-scanner intltool-merge; do command -v "$t" >/dev/null 2>&1 || miss+=("$t"); done
+  for t in meson ninja gcc pkg-config git g-ir-scanner gdbus-codegen intltool-merge; do command -v "$t" >/dev/null 2>&1 || miss+=("$t"); done
   for pc in gtk+-3.0 glib-2.0 gobject-introspection-1.0 cinnamon-desktop xapp json-glib-1.0 libexif; do
     pkg-config --exists "$pc" 2>/dev/null || miss+=("$pc")
   done
   if ((${#miss[@]})); then
     say "缺：${miss[*]}"
     [[ $MODE == check ]] && die "缺依赖；sudo bash $0 会自动装（meson ninja gobject-introspection intltool + 运行时库）"
-    say "安装依赖（pacman，约 60–80 MB）…"
+    say "安装依赖（pacman，约 60–90 MB）…"  # glib2-devel 提供 /usr/bin/gdbus-codegen
     # 镜像 db 比文件新的问题（bfsu 上 xapp/python-markdown/nemo 的 tarball 404）：
     # 切到清华/中科大镜像并刷新 db。原 mirrorlist 自动备份，可随时还原。
     ML=/etc/pacman.d/mirrorlist
@@ -75,7 +75,7 @@ ML_EOF
     # 注意：不装系统 nemo 包（镜像里 6.8.4-3 的 tarball 常 404，而且我们要的是自己编的 6.6.4 补丁版）。
     # 只装「构建工具 + 补丁版 nemo 的运行时/头文件依赖」。
     pacman -S --needed --noconfirm \
-      meson ninja gobject-introspection intltool \
+      meson ninja gobject-introspection glib2-devel intltool \
       gvfs libexif exempi libnotify cinnamon-desktop xapp xapp-symbolic-icons python-gobject udisks2
   else
     say "依赖齐全，无需安装"
