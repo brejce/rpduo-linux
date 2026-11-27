@@ -111,6 +111,16 @@ if [[ $MODE == build ]]; then say "编译完成：$BUILD/src/nemo（未安装）
 say "安装到 $PREFIX（遮蔽 /usr/bin/nemo）…"
 ninja -C "$BUILD" install
 
+# ── 4.5 让动态链接器认识 /usr/local/lib ────────────────────────────────────
+# Arch 默认的 ld.so.conf 不包含 /usr/local/lib（Debian 才包含），不处理会报
+# "libnemo-extension.so.1: cannot open shared object file"。
+if ! grep -rqs "^/usr/local/lib$" /etc/ld.so.conf /etc/ld.so.conf.d/ 2>/dev/null; then
+  say "写入 /etc/ld.so.conf.d/zz-nemo-local.conf（/usr/local/lib）…"
+  echo "/usr/local/lib" > /etc/ld.so.conf.d/zz-nemo-local.conf
+fi
+ldconfig
+say "ldconfig 完成"
+
 # ── 5. 桌面文件：Exec 用绝对路径 + 用户级副本 ─────────────────────────────
 say "修正 desktop 文件（Exec=绝对路径，补用户级副本）…"
 shopt -s nullglob
