@@ -6,7 +6,8 @@
 只处理 ASCII/键码；中文由 fcitx5 走上屏输入法，这里不碰。
 
 > 完整使用手册（键位/手势/振动/安装/排错/原理）：**[MANUAL.md](MANUAL.md)**；
-> 布局设计取舍记录：[LAYOUT-NOTES.md](LAYOUT-NOTES.md)。
+> 布局设计取舍记录：[LAYOUT-NOTES.md](LAYOUT-NOTES.md)；
+> 搬到 Armada 上跑（双屏 gamescope + Decky 插件）的调查手册：**[ARMADA.md](ARMADA.md)**。
 
 ## 构建
 
