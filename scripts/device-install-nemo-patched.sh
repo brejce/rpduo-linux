@@ -52,7 +52,7 @@ if [[ $MODE == check || $MODE == full ]]; then
   say "检查构建/运行依赖…"
   miss=()
   for t in meson ninja gcc pkg-config git g-ir-scanner gdbus-codegen intltool-merge; do command -v "$t" >/dev/null 2>&1 || miss+=("$t"); done
-  for pc in gtk+-3.0 glib-2.0 gobject-introspection-1.0 cinnamon-desktop xapp json-glib-1.0 libexif; do
+  for pc in gtk+-3.0 glib-2.0 gobject-introspection-1.0 cinnamon-desktop xapp json-glib-1.0 libexif libgsf-1 exempi-2.0; do
     pkg-config --exists "$pc" 2>/dev/null || miss+=("$pc")
   done
   if ((${#miss[@]})); then
@@ -76,7 +76,7 @@ ML_EOF
     # 只装「构建工具 + 补丁版 nemo 的运行时/头文件依赖」。
     pacman -S --needed --noconfirm \
       meson ninja gobject-introspection glib2-devel intltool \
-      gvfs libexif exempi libnotify cinnamon-desktop xapp xapp-symbolic-icons python-gobject udisks2
+      gvfs libexif exempi libnotify libgsf cinnamon-desktop xapp xapp-symbolic-icons python-gobject udisks2
   else
     say "依赖齐全，无需安装"
   fi
