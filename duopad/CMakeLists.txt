@@ -34,6 +34,8 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(WAYLAND REQUIRED IMPORTED_TARGET wayland-client)
+# X11 后端（--x11）：gamescope 只重画 XWayland 窗口，不重画 shm wayland 客户端
+pkg_check_modules(X11 REQUIRED IMPORTED_TARGET x11 x11-xcb xcb)
 
 
 # wayland-scanner 跑在宿主上，用宿主装的那个（sysroot 里的是 aarch64，不能执行）
@@ -75,6 +77,7 @@ endforeach()
 add_executable(duopad
     src/main.cpp
     src/wayland.cpp
+    src/x11.cpp
     src/render.cpp
     src/layout.cpp
     src/keys.cpp
@@ -87,7 +90,7 @@ add_executable(duopad
     ${PROTO_SOURCES})
 
 target_include_directories(duopad PRIVATE "${PROTO_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/src")
-target_link_libraries(duopad PRIVATE PkgConfig::WAYLAND m)
+target_link_libraries(duopad PRIVATE PkgConfig::WAYLAND m PkgConfig::X11)
 
 # 生成出来的协议代码不跟着我们的告警等级走
 # -Wno-comment：src/font_maple.h 是生成的，字形注释里有行尾反斜杠

@@ -62,8 +62,11 @@ KeySpec layer(const char* label, uint8_t to, float weight) {
 // ⚙ 在 Android 打开设置页，这里切「全屏触摸板」（本移植版的语义替代）。
 const std::vector<KeySpec>& left_column() {
     static const std::vector<KeySpec> column = {
-            KeySpec{"X", nullptr, 1.0f, Action{ActionKind::Exit, 0, 0, 0, 0}, true, false},
-            KeySpec{"PAD", nullptr, 1.0f, Action{ActionKind::PadToggle, 0, 0, 0, 0}, true, false},
+            // X 原本是“退出键盘”。启用后被误触就整块黑屏（游戏里没地方重现），先禁用。
+            KeySpec{"X", nullptr, 1.0f, Action{ActionKind::None, 0, 0, 0, 0}, true, false},
+            // PAD 原本切「全屏触摸板」。在 gamescope 下切换后两块 shm buffer 不同步，
+            // 下屏会在「键盘 / 全屏触摸板」两张画面之间闪，先禁用动作，键留着（以后加长按再开）。
+            KeySpec{"PAD", nullptr, 1.0f, Action{ActionKind::None, 0, 0, 0, 0}, true, false},
             key("ESC", EV_ESC), key("TAB", EV_TAB)};
     return column;
 }

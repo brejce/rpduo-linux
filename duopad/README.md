@@ -21,6 +21,10 @@ cmake -B build && cmake --build build
 file build/duopad     # ELF 64-bit LSB pie executable, ARM aarch64
 ```
 
+依赖：wayland-client + **libX11 / x11-xcb / xcb**（`--x11` 后端，Armada 下屏用）+ libm。
+X11 头从发行版装（pacman `libx11` / dnf `libX11-devel`）。没有 X11 时可删 CMakeLists 里的
+`pkg_check_modules(X11 ...)` 并去掉 `src/x11.cpp` 与 `PkgConfig::X11`，wayland 路径不受影响。
+
 依赖只有 wayland-client 和 libm（没有 freetype/xkbcommon 之类）。
 wayland 协议代码由 `wayland-scanner`（宿主装的那个）生成 `wlr-layer-shell` 和 `xdg-shell`；
 `protocols/virtual-keyboard-unstable-v1.xml` 只留档，不再生成也不再链接。

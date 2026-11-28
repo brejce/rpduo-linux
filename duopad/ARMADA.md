@@ -9,6 +9,42 @@
 
 结论先行：**技术上通，duopad 只需换两个运行参数（输出名、触摸设备名）**；4 个必须真机确认的点见 §5。
 
+## ✅ 实测结果（2026-11-28，机器 Armada 20261109.dfed5d6 / 内核 7.2.6，已全部验证）
+
+**duopad 在 Armada 下屏正常跑起来了**，但路线和 §2 预想的不同：
+
+| 预想 | 实测 | 
+|---|---|
+| layer-shell OVERLAY 显示 | ❌ 协议全部握手成功（configure→ack→attach→commit），但 **gamescope 3.17.0-ogc1 不重画 shm wayland 客户端的后续帧**：只逐帧交替显示两块 buffer 各自的首帧 |
+| `--toplevel`（xdg-shell 全屏）| ❌ 同上：首帧可见，按键高亮/换层 UI 不刷新 |
+| **`--x11`（XWayland `:2`）** | ✅ **全功能正常**：按键高亮、换层、触摸板、上屏 Steam 输入都验证通过 |
+
+运行命令（Game Mode 下，一行）：
+
+```sh
+XDG_RUNTIME_DIR=/run/user/1000 DISPLAY=:2 DUOPAD_TOUCH_NAME=bottom_touchscreen ~/.local/bin/duopad --x11
+```
+
+实测环境事实：
+
+| 项 | 实际值 |
+|---|---|
+| 下屏 wayland socket | `/run/user/1000/gamescope-secondary → gamescope-1`（这个版本镜像里**没有** `armada-run-bottom`，要自己 source `/run/user/1000/armada-bottom-env`）|
+| wl_output 名 | `gamescope`（不是 DSI-2，也不是 gamescope-0/1）|
+| XWayland | 下屏 `:2`（`Xwayland :2 -rootless -terminate -listenfd 42/43`），`xdpyinfo` 报 1280×960 |
+| 下屏触摸 | `/dev/input/event5`，`bottom_touchscreen`，0..1279 × 0..959，protocol B |
+| 权限 | `armada` 用户已在 `input` 组；`/dev/uinput` root:input 0660+ → **无需任何 udev 配置** |
+| 振动 | ❌ 该版本内核没注册 aw86927-haptics，无振动反馈 |
+| Decky | 已装（`~/homebrew/plugins`），armada-control / armada-store 范式可抄 |
+| 下屏 Plasma | 这个版本**没跑**（无 armada-bottom-screen.service），下屏空着，正好给 duopad |
+
+duopad 代码为此新增/修改（详见仓库 `duopad/src/`）：
+- **`--x11` 后端**（`src/x11.{h,cpp}`）：XOpenDisplay/XCreateWindow/XPutImage，与 Steam 同一条渲染路径
+- `--toplevel`：xdg-shell 全屏窗口（niri/其它支持 layer 合成的可作后备）
+- 唯一输出时 `--output` 名不匹配则自动选它（gamescope 起的输出名不可预测）
+- wayland 路径双 buffer 都重画 + present 重建 wl_buffer（对抗不重绘；最终解是 X11）
+- **X / PAD 键动作已禁用**（`ActionKind::None`，键面保留）：误触 X 退出→黑屏；PAD 切全屏触摸板后依赖双 buffer 重画，在 gamescope 下就是闪屏源
+
 ---
 
 ## 0. 状态矩阵

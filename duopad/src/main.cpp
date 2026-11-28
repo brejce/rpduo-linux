@@ -21,6 +21,16 @@
 #include "render.h"
 #include "touchpad.h"
 #include "wayland.h"
+#include "x11.h"
+
+// X.h 把 None 定义成宏，layout.h 的枚举器（Icon::None 等）会因此炸掉。
+// duopad 只用 X 的窗口/图像接口，不需要任何 X 资源常量，先去宏再用。
+#ifdef None
+#undef None
+#endif
+#ifdef Status
+#undef Status
+#endif
 
 namespace {
 
@@ -66,7 +76,8 @@ bool repeatable(const KeySpec& spec) {
 
 class App {
 public:
-    bool init(const std::string& output_name, int width, int height);
+    bool init(const std::string& output_name, int width, int height, bool toplevel, bool x11);
+    bool init_common(int width, int height);
     void run();
 
 private:
@@ -83,6 +94,7 @@ private:
     Press* find_press(int id);
 
     Wayland wl_;
+    X11Backend x11_;  // --x11 时用：gamescope 不重画 shm wayland 客户端，XWayland 正常
     Layout layout_;
     input::UinputDevice uinput_;  // 一台设备同时当键盘和鼠标
     Keyboard kbd_{uinput_};
@@ -94,7 +106,16 @@ private:
     std::vector<Press> presses_;
 };
 
-bool App::init(const std::string& output_name, int width, int height) {
+bool App::init(const std::string& output_name, int width, int height, bool toplevel, bool x11) {
+    if (x11) {
+        // 触摸自己读 evdev、UI 不吃 X 事件，所以 X 后端不需要 wayland 那套回调。
+        if (!x11_.connect(nullptr)) return false;
+        if (!x11_.create_window(width, height)) {
+            std::fprintf(stderr, "duopad: 创建 X11 窗口失败\n");
+            return false;
+        }
+        return init_common(width, height);
+    }
     if (!wl_.connect()) return false;
 
     wl_output* output = wl_.find_output(output_name);
@@ -106,10 +127,15 @@ bool App::init(const std::string& output_name, int width, int height) {
         return false;
     }
 
-    if (!wl_.create_surface(output, width, height)) {
-        std::fprintf(stderr, "duopad: 创建 layer surface 失败\n");
+    if (!wl_.create_surface(output, width, height, toplevel)) {
+        std::fprintf(stderr, "duopad: 创建 surface 失败\n");
         return false;
     }
+    return init_common(width, height);
+}
+
+// 公共部分：uinput、振动、触摸 evdev、触摸板。两个后端都要走。
+bool App::init_common(int width, int height) {
     if (!uinput_.open()) {
         std::fprintf(stderr, "duopad: 初始化 uinput 设备失败（/dev/uinput 权限？）\n");
         return false;
@@ -141,8 +167,10 @@ bool App::init(const std::string& output_name, int width, int height) {
         touch_.on_move = [this](int id, float x, float y) { motion(id, x, y); };
         touch_.on_up = [this](int id) { up(id); };
         touch_.on_cancel = [this] { cancel(); };
+    } else if (x11_.ok()) {
+        std::fprintf(stderr, "duopad: X11 后端没有 evdev 触摸，打不开只能退出\n");
+        return false;
     } else {
-        // 退回 compositor 的触摸路由：能用，但多指可能被 niri 甩到别的输出上
         std::fprintf(stderr,
                      "duopad: 退回 compositor 的 wl_touch 路径（多指可能被路由到上屏，"
                      "见 README「为什么自己读 evdev」）\n");
@@ -152,28 +180,47 @@ bool App::init(const std::string& output_name, int width, int height) {
         wl_.on_touch_cancel = [this] { cancel(); };
     }
 
-    wl_.on_configure = [this](int w, int h) {
-        cancel();  // 布局重算会让 Key 指针和触摸坐标一起失效
-        layout_.recompute(w, h);
-        touch_.set_surface_size(w, h);
+    if (!x11_.ok()) {
+        wl_.on_configure = [this](int w, int h) {
+            cancel();  // 布局重算会让 Key 指针和触摸坐标一起失效
+            layout_.recompute(w, h);
+            touch_.set_surface_size(w, h);
+            draw();
+        };
+    } else {
+        // wayland 靠 configure 触发首帧；X11 没有等价回调，map/Expose 时自己画
+        x11_.on_expose = [this] { draw(); };
+        layout_.recompute(width, height);
         draw();
-    };
+    }
     return true;
 }
 
 void App::run() {
-    while (wl_.running) {
-        if (!wl_.begin_poll()) break;
-
+    const bool use_x11 = x11_.ok();
+    while (use_x11 ? x11_.running : wl_.running) {
         pollfd fds[2];
         nfds_t count = 0;
-        fds[count++] = pollfd{wl_.fd(), POLLIN, 0};
+        if (x11_.ok()) {
+            fds[count++] = pollfd{x11_.fd(), POLLIN, 0};
+        } else {
+            if (!wl_.begin_poll()) break;
+            fds[count++] = pollfd{wl_.fd(), POLLIN, 0};
+        }
         const bool has_touch = touch_.ok();
         if (has_touch) fds[count++] = pollfd{touch_.fd(), POLLIN, 0};
 
         const int ready = ::poll(fds, count, next_timeout_ms());
-        const bool wl_readable = ready > 0 && (fds[0].revents & POLLIN) != 0;
-        if (!wl_.end_poll(wl_readable)) break;
+        if (x11_.ok()) {
+            if (ready > 0 && (fds[0].revents & POLLIN)) {
+                if (!x11_.dispatch()) break;
+            }
+            if (ready > 0 && (fds[0].revents & (POLLERR | POLLHUP))) break;
+        } else {
+            const bool wl_readable = ready > 0 && (fds[0].revents & POLLIN) != 0;
+            if (!wl_.end_poll(wl_readable)) break;
+            if (ready > 0 && (fds[0].revents & (POLLERR | POLLHUP))) wl_.running = false;
+        }
 
         // evdev 可读就一次读到 EAGAIN，期间不阻塞 wayland
         if (ready > 0 && has_touch && (fds[1].revents & POLLIN)) touch_.drain();
@@ -182,7 +229,6 @@ void App::run() {
             touch_.close();
             cancel();
         }
-        if (ready > 0 && (fds[0].revents & (POLLERR | POLLHUP))) wl_.running = false;
 
         tick();
     }
@@ -195,6 +241,12 @@ Press* App::find_press(int id) {
 }
 
 void App::down(int id, float x, float y) {
+    if (std::getenv("DUOPAD_DEBUG") != nullptr) {
+        const Key* h0 = layout_.hit(x, y);
+        const Rect& p0 = layout_.pad();
+        std::fprintf(stderr, "duopad-dbg: down id=%d (%.1f,%.1f) hit=%s pad=(%d,%d %dx%d)\n", id, x,
+                     y, h0 ? h0->spec->label : "none", p0.x, p0.y, p0.w, p0.h);
+    }
     // 放大/缩小按钮先于一切手势判定，否则会被当成点按（TouchpadView 同序）
     if (layout_.in_zoom_button(x, y)) {
         if (haptic_ms_ > 0) haptic_.play(now_ms(), haptic_ms_);  // 按下就震，不等抬起
@@ -331,16 +383,30 @@ std::vector<const Key*> App::pressed_keys() const {
 }
 
 void App::draw() {
-    Canvas* canvas = wl_.begin_frame();
-    if (canvas == nullptr) return;
-    render_ui(*canvas, layout_, kbd_.mods(), pressed_keys());
+    if (x11_.ok()) {
+        Canvas* canvas = x11_.begin_frame();
+        if (canvas == nullptr) return;
+        render_ui(*canvas, layout_, kbd_.mods(), pressed_keys());
+        x11_.present();
+        return;
+    }
+    // 两块 shm buffer 都画：present() 只 attach 当前那块，合成器却可能按自己的节奏
+    // 交替显示两块。只画一块的话，切换布局（键盘 ↔ 全屏触摸板）后另一块永远是旧画面，
+    // 下屏就会在两张图之间闪。
+    for (size_t i = 0; i < wl_.buffer_count(); ++i) {
+        Canvas* canvas = wl_.canvas_at(i);
+        if (canvas == nullptr) continue;
+        render_ui(*canvas, layout_, kbd_.mods(), pressed_keys());
+    }
     wl_.present();
 }
 
 void usage() {
     std::fprintf(stderr,
-                 "用法: duopad [--output NAME] [--list-outputs] [--probe-touch] [--probe-haptics]\n"
+                 "用法: duopad [--output NAME] [--toplevel] [--list-outputs] [--probe-touch] [--probe-haptics]\n"
                  "  --output NAME   画在哪个输出上，默认 DSI-2\n"
+                 "  --toplevel      用 xdg-shell 全屏窗口代替 layer surface（gamescope 不合成 layer surface）\n"
+                 "  --x11           走 XWayland（gamescope 不重画 shm wayland 客户端，但重画 X 窗口）\n"
                  "  --list-outputs  只列出输出名后退出\n"
                  "  --probe-touch   只查下屏触摸设备（evdev 节点 + abs 范围）后退出，"
                  "不需要 compositor\n"
@@ -411,6 +477,8 @@ int main(int argc, char** argv) {
     bool list_outputs = false;
     bool probe = false;
     bool probe_haptic = false;
+    bool toplevel = false;
+    bool x11 = false;
 
     for (int i = 1; i < argc; ++i) {
         const std::string arg = argv[i];
@@ -420,6 +488,10 @@ int main(int argc, char** argv) {
             probe = true;
         } else if (arg == "--probe-haptics") {
             probe_haptic = true;
+        } else if (arg == "--toplevel") {
+            toplevel = true;
+        } else if (arg == "--x11") {
+            x11 = true;
         } else if (arg == "--output" && i + 1 < argc) {
             output_name = argv[++i];
         } else if (arg.rfind("--output=", 0) == 0) {
@@ -447,7 +519,7 @@ int main(int argc, char** argv) {
     }
 
     App app;
-    if (!app.init(output_name, WIDTH, HEIGHT)) return 1;
+    if (!app.init(output_name, WIDTH, HEIGHT, toplevel, x11)) return 1;
     app.run();
     return 0;
 }
