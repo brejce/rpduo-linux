@@ -283,9 +283,18 @@ void Touchpad::cancel() {
 
 void Touchpad::move_pointer(float dx, float dy) {
     if (mouse_ == nullptr) return;
+    // 指针加速：整机系统上这活儿是 libinput 干的，uinput 注入没人管，这里补上。
+    // 简单曲线：增益 = 1 + 平滑速度(px/ms)，上限 4×；慢速仍 1:1 保证精细拖动。
+    const int64_t now = now_ms();
+    const int64_t dt = last_move_ms_ == 0 ? FRAME_MS : now - last_move_ms_;
+    last_move_ms_ = now;
+    const float v = std::hypot(dx, dy) / static_cast<float>(dt > 0 ? dt : 1);
+    vel_ema_ = 0.6f * v + 0.4f * vel_ema_;  // 平滑，单包抖动不破放大
+    float gain = 1.0f + vel_ema_;
+    if (gain > 4.0f) gain = 4.0f;
     // uinput 只收整数位移：不到 1px 的攒着，否则慢速拖动会一格都不动
-    move_acc_x_ += dx;
-    move_acc_y_ += dy;
+    move_acc_x_ += dx * gain;
+    move_acc_y_ += dy * gain;
     const int ix = static_cast<int>(move_acc_x_);
     const int iy = static_cast<int>(move_acc_y_);
     if (ix == 0 && iy == 0) return;

@@ -67,6 +67,8 @@ private:
     float last_x_ = 0, last_y_ = 0;  // 上一次指针位置（单指=手指，双指=重心）
     float down_x_ = 0, down_y_ = 0;
     float move_acc_x_ = 0, move_acc_y_ = 0;  // 小于 1px 的位移攒着，别丢
+    int64_t last_move_ms_ = 0;               // 指针加速用：上一帧时间
+    float vel_ema_ = 0;                       // 指针加速用：平滑后速度 px/ms
     bool moved_ = false;
 
     // 双击拖动
