@@ -58,15 +58,15 @@ KeySpec layer(const char* label, uint8_t to, float weight) {
     return KeySpec{label, nullptr, weight, Action{ActionKind::Layer, 0, 0, 0, to}, true, false};
 }
 
-// 左竖列：splitkey 的 ✕ / ⚙ / ESC / TAB。点阵字只有 ASCII，标签用 X / PAD：
-// ⚙ 在 Android 打开设置页，这里切「全屏触摸板」（本移植版的语义替代）。
+// 左竖列：splitkey 的 ✕ / ⚙ / ESC / TAB。顶上两格原本是 X（退出键盘，误触黑屏）和
+// PAD（全屏触摸板，gamescope 下闪屏），都已换成实用键：
+//   `~ ：游戏控制台 / Steam 圈子里最常缺的一个键；Shift+` 出 ~
+//   DEL ：补齐文本编辑（退格只删左边）
+// 点阵字只有 ASCII，没法用 ✕/⚙ 图标，也就顺势换成真实功能而非死键。
 const std::vector<KeySpec>& left_column() {
     static const std::vector<KeySpec> column = {
-            // X 原本是“退出键盘”。启用后被误触就整块黑屏（游戏里没地方重现），先禁用。
-            KeySpec{"X", nullptr, 1.0f, Action{ActionKind::None, 0, 0, 0, 0}, true, false},
-            // PAD 原本切「全屏触摸板」。在 gamescope 下切换后两块 shm buffer 不同步，
-            // 下屏会在「键盘 / 全屏触摸板」两张画面之间闪，先禁用动作，键留着（以后加长按再开）。
-            KeySpec{"PAD", nullptr, 1.0f, Action{ActionKind::None, 0, 0, 0, 0}, true, false},
+            KeySpec{"`~", nullptr, 1.0f, Action{ActionKind::Key, 0, EV_GRAVE, 0, 0}, true, false},
+            key("DEL", EV_DELETE),
             key("ESC", EV_ESC), key("TAB", EV_TAB)};
     return column;
 }
