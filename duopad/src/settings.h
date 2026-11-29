@@ -18,6 +18,10 @@ struct Params {
     int tap_ms = 320;        // 双击（双击拖动）窗口
     bool inertia = true;     // 滚动惯性
     int haptic_ms = 45;      // 按键振动时长；0 = 关
+    // 超时亮度策略（下屏空闲 = 没人碰下屏）：暗屏在 dim_sec 秒后把背光降到 15%，
+    // 熄屏在 dim_sec+off_sec 秒后归零。0 = 关。触摸任意处立刻唤醒（该次触摸不按键）。
+    int dim_sec = 30;
+    int off_sec = 60;
 };
 
 inline std::string params_path() {
@@ -40,6 +44,8 @@ inline void params_load(Params& p) {
         else if (std::strcmp(key, "tap") == 0) p.tap_ms = static_cast<int>(v);
         else if (std::strcmp(key, "inertia") == 0) p.inertia = v != 0;
         else if (std::strcmp(key, "haptic") == 0) p.haptic_ms = static_cast<int>(v);
+        else if (std::strcmp(key, "dim") == 0) p.dim_sec = static_cast<int>(v);
+        else if (std::strcmp(key, "off") == 0) p.off_sec = static_cast<int>(v);
     }
     std::fclose(f);
 }
@@ -50,14 +56,15 @@ inline void params_save(const Params& p) {
         std::fprintf(stderr, "duopad: 存不了 %s\n", params_path().c_str());
         return;
     }
-    std::fprintf(f, "speed %g\naccel %g\nwheel %g\ntap %d\ninertia %d\nhaptic %d\n", p.speed,
-                 p.accel_cap, p.wheel_px, p.tap_ms, p.inertia ? 1 : 0, p.haptic_ms);
+    std::fprintf(f, "speed %g\naccel %g\nwheel %g\ntap %d\ninertia %d\nhaptic %d\ndim %d\noff %d\n",
+                p.speed, p.accel_cap, p.wheel_px, p.tap_ms, p.inertia ? 1 : 0, p.haptic_ms,
+                p.dim_sec, p.off_sec);
     std::fclose(f);
 }
 
 // ---- 设置页几何（无状态，坐标全由屏幕尺寸算出）----
-// 6 行参数，每行左边标签、右边 [-] [+] 两个按钮；右上角 CLOSE。
-inline int setting_row_count() { return 6; }
+// 8 行参数，每行左边标签、右边 [-] [+] 两个按钮；右上角 CLOSE。
+inline int setting_row_count() { return 8; }
 
 struct SettingSpec {
     const char* label;
@@ -74,6 +81,8 @@ inline const SettingSpec& setting_spec(int i) {
             {"双击", false, 150.0f, 500.0f, 10.0f},  // 双击窗口 ms
             {"惯性", true, 0.0f, 1.0f, 1.0f},   // 滚动惯性开关
             {"振动", false, 0.0f, 120.0f, 5.0f},  // 按键振动 ms，0=关
+            {"暗屏", false, 0.0f, 300.0f, 15.0f},  // 下屏空闲几秒后降亮度，0=关
+            {"熄屏", false, 0.0f, 600.0f, 30.0f},  // 暗屏后再几秒背光归零，0=关
     };
     return specs[i];
 }
@@ -86,7 +95,9 @@ inline float params_get(const Params& p, int i) {
         case 2: return p.wheel_px;
         case 3: return static_cast<float>(p.tap_ms);
         case 4: return p.inertia ? 1.0f : 0.0f;
-        default: return static_cast<float>(p.haptic_ms);
+        case 5: return static_cast<float>(p.haptic_ms);
+        case 6: return static_cast<float>(p.dim_sec);
+        default: return static_cast<float>(p.off_sec);
     }
 }
 inline void params_set(Params& p, int i, float v) {
@@ -96,7 +107,9 @@ inline void params_set(Params& p, int i, float v) {
         case 2: p.wheel_px = v; break;
         case 3: p.tap_ms = static_cast<int>(v); break;
         case 4: p.inertia = v != 0.0f; break;
-        default: p.haptic_ms = static_cast<int>(v); break;
+        case 5: p.haptic_ms = static_cast<int>(v); break;
+        case 6: p.dim_sec = static_cast<int>(v); break;
+        default: p.off_sec = static_cast<int>(v); break;
     }
 }
 

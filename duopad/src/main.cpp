@@ -43,10 +43,22 @@ constexpr int HAPTIC_KEY_MS = 45;       // 按键振动时长（照 splitkey 的
 constexpr int HAPTIC_TAP_EXTRA_MS = 6;  // 触摸板点击略长一点，区分「手势」和「按键」
 // 下屏触摸屏的 evdev 设备名（DUOPAD_TOUCH_NAME 可覆盖）
 constexpr const char* TOUCH_NAME = "bottom_touchscreen";
+// 下屏背光（Armada device-env：ARMADA_SECONDARY_BACKLIGHT=ae96000.dsi.0）。
+// 权限由 /etc/udev/rules.d/99-duopad-backlight.rules 放开给 input 组。
+constexpr const char* BL_PATH = "/sys/class/backlight/ae96000.dsi.0/brightness";
+constexpr const char* BL_MAX_PATH = "/sys/class/backlight/ae96000.dsi.0/max_brightness";
+constexpr int DIM_PERCENT = 15;  // 暗屏降到原亮度的百分比
 
 int64_t now_ms() {
     timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
+    return ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
+// CLOCK_BOOTTIME 含挂起时长；它和 MONOTONIC 的差值变大 = 刚从挂起里回来
+int64_t now_boot_ms() {
+    timespec ts;
+    clock_gettime(CLOCK_BOOTTIME, &ts);
     return ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
 }
 
@@ -75,11 +87,54 @@ bool repeatable(const KeySpec& spec) {
     }
 }
 
+int read_backlight() {
+    FILE* f = std::fopen(BL_PATH, "r");
+    if (f == nullptr) return -1;
+    int v = -1;
+    const int n = std::fscanf(f, "%d", &v);
+    std::fclose(f);
+    return n == 1 ? v : -1;
+}
+
+void write_backlight(int v) {
+    if (v < 0) return;
+    FILE* f = std::fopen(BL_PATH, "w");
+    if (f == nullptr) {
+        std::fprintf(stderr, "duopad: 写不了背光（%s）\n", BL_PATH);
+        return;
+    }
+    std::fprintf(f, "%d", v);
+    std::fclose(f);
+}
+
+// 内核挂起计数器：每次 suspend +1。比时钟差值可靠（s2idle 下 MONOTONIC 可能不停走）。
+int read_suspend_count() {
+    FILE* f = std::fopen("/sys/power/suspend_stats/success", "r");
+    if (f == nullptr) return -1;
+    int v = -1;
+    if (std::fscanf(f, "%d", &v) != 1) v = -1;
+    std::fclose(f);
+    return v;
+}
+
+int read_backlight_max() {
+    FILE* f = std::fopen(BL_MAX_PATH, "r");
+    if (f == nullptr) return 3445;  // RP Duo 下屏的硬件最大值
+    int v = 3445;
+    if (std::fscanf(f, "%d", &v) != 1) v = 3445;
+    std::fclose(f);
+    return v < 1 ? 3445 : v;
+}
+
 class App {
 public:
     bool init(const std::string& output_name, int width, int height, bool toplevel, bool x11);
     bool init_common(int width, int height);
     void run();
+    // 退出前还原背光，别让下屏卡在暗屏值
+    void finish() {
+        if (saved_bl_ >= 0) write_backlight(saved_bl_);
+    }
 
 private:
     void down(int id, float x, float y);
@@ -89,6 +144,7 @@ private:
     void toggle_pad_expanded();
     void settings_press(float x, float y);
     void sync_params();
+    void wake_screen();
     void tick();
     int next_timeout_ms() const;
     void fire(const Key* key);
@@ -108,6 +164,12 @@ private:
     int haptic_ms_ = 0;      // 0 = 关闭（DUOPAD_HAPTIC_MS=0）
     Params params_;           // 设置页参数（$HOME/.config/duopad.conf 持久化）
     bool settings_open_ = false;
+    // 超时亮度状态：0 正常 / 1 已暗屏 / 2 已熄屏。下屏空闲才计时，触摸即唤醒。
+    int64_t last_touch_ms_ = 0;
+    int screen_state_ = 0;
+    int saved_bl_ = -1;  // 暗屏前的背光值，唤醒时还原
+    int64_t boot_mono_off_ms_ = 0;  // 挂起探测器（后备）：BOOTTIME-MONOTONIC 基准差
+    int suspend_count_ = -1;         // 挂起探测器（主）：内核 suspend_stats 计数
     std::vector<Press> presses_;
 };
 
@@ -142,6 +204,12 @@ bool App::init(const std::string& output_name, int width, int height, bool tople
 // 公共部分：uinput、振动、触摸 evdev、触摸板。两个后端都要走。
 bool App::init_common(int width, int height) {
     params_load(params_);  // 设置页参数；没配置文件就用默认值
+    last_touch_ms_ = now_ms();  // 空闲计时从启动开始算
+    boot_mono_off_ms_ = now_boot_ms() - now_ms();
+    suspend_count_ = read_suspend_count();
+    // 上个进程被 kill 时 finish() 跑不到，下屏可能黑着留在那：启动直接修回。
+    // （正常重启/首次开机时驱动自己会亮，这里不会误触发）
+    if (read_backlight() == 0) write_backlight(read_backlight_max());
     sync_params();
     // 调试用：让程序启动就停在设置页（远程截图/排查用，正常启动不受影响）
     settings_open_ = std::getenv("DUOPAD_START_SETTINGS") != nullptr;
@@ -273,7 +341,26 @@ void App::sync_params() {
     haptic_ms_ = params_.haptic_ms;
 }
 
+// 暗屏/熄屏后的唤醒：还原背光，且这次触摸不楼任何键（防误触）
+void App::wake_screen() {
+    if (screen_state_ != 0) {
+        // 没存到原值（外部把背光写 0 之类）就亮到最大，别黑屏死循环
+        write_backlight(saved_bl_ > 0 ? saved_bl_ : read_backlight_max());
+        saved_bl_ = -1;
+        screen_state_ = 0;
+        draw();
+    }
+}
+
 void App::down(int id, float x, float y) {
+    last_touch_ms_ = now_ms();
+    if (screen_state_ != 0) {
+        if (std::getenv("DUOPAD_DEBUG") != nullptr) {
+            std::fprintf(stderr, "duopad-dbg: 唤醒触摸 id=%d state=%d\n", id, screen_state_);
+        }
+        wake_screen();
+        return;  // 唤醒这一次只亮屏，不触发任何键/手势
+    }
     if (settings_open_) {
         settings_press(x, y);
         return;
@@ -307,6 +394,7 @@ void App::down(int id, float x, float y) {
 }
 
 void App::motion(int id, float x, float y) {
+    last_touch_ms_ = now_ms();
     if (Press* press = find_press(id)) {
         press->x = x;
         press->y = y;
@@ -316,6 +404,7 @@ void App::motion(int id, float x, float y) {
 }
 
 void App::up(int id) {
+    last_touch_ms_ = now_ms();
     Press* found = find_press(id);
     if (found == nullptr) {
         touchpad_.up(id);
@@ -348,6 +437,48 @@ void App::tick() {
     touchpad_.tick();
 
     const int64_t now = now_ms();
+    // 整机挂起探测①（主）：内核挂起计数涨了 = 刚醒。
+    {
+        const int sc = read_suspend_count();
+        if (suspend_count_ >= 0 && sc > suspend_count_ && screen_state_ != 0) {
+            if (std::getenv("DUOPAD_DEBUG") != nullptr) {
+                std::fprintf(stderr, "duopad-dbg: 挂起计数 %d → %d，唤醒\n", suspend_count_, sc);
+            }
+            last_touch_ms_ = now;
+            wake_screen();
+        }
+        if (sc >= 0) suspend_count_ = sc;
+    }
+    // 整机挂起探测②（后备）：挂起时 MONOTONIC 停走、BOOTTIME 继续走，差值跳变 > 500ms。
+    {
+        const int64_t off = now_boot_ms() - now;
+        if (off > boot_mono_off_ms_ + 500 && screen_state_ != 0) {
+            if (std::getenv("DUOPAD_DEBUG") != nullptr) {
+                std::fprintf(stderr, "duopad-dbg: 时钟差值 %lld → %lld，唤醒\n",
+                             (long long)boot_mono_off_ms_, (long long)off);
+            }
+            last_touch_ms_ = now;
+            wake_screen();
+        }
+        boot_mono_off_ms_ = off;
+    }
+    // 超时亮度：下屏空闲 dim_sec 秒 → 降到 15%；再过 off_sec 秒 → 归零（0 = 关）
+    if (screen_state_ == 0 && params_.dim_sec > 0 &&
+        now - last_touch_ms_ >= params_.dim_sec * 1000) {
+        const int bl = read_backlight();
+        if (bl > 0) {  // 正常暗屏：存原值再降
+            saved_bl_ = bl;
+            write_backlight(bl * DIM_PERCENT / 100);
+            screen_state_ = 1;
+        } else {  // 外部已经把屏关了：直接当熄屏态管
+            screen_state_ = 2;
+        }
+    } else if (screen_state_ == 1 && params_.off_sec > 0 &&
+               now - last_touch_ms_ >= (params_.dim_sec + params_.off_sec) * 1000) {
+        write_backlight(0);
+        screen_state_ = 2;
+    }
+
     bool changed = false;
     for (size_t i = 0; i < presses_.size(); ++i) {
         Press& p = presses_[i];
@@ -374,6 +505,19 @@ int App::next_timeout_ms() const {
     int best = touchpad_.next_timeout_ms();
     const int haptic_wait = haptic_.next_timeout_ms(now_ms());
     if (haptic_wait >= 0 && (best < 0 || haptic_wait < best)) best = haptic_wait;
+    // 超时亮度的下一个期限（到点醒来干活，poll 别一直睡）
+    if (screen_state_ == 0 && params_.dim_sec > 0) {
+        int64_t delay = last_touch_ms_ + params_.dim_sec * 1000 - now_ms();
+        if (delay < 0) delay = 0;
+        if (best < 0 || delay < best) best = static_cast<int>(delay);
+    } else if (screen_state_ == 1 && params_.off_sec > 0) {
+        int64_t delay =
+                last_touch_ms_ + (params_.dim_sec + params_.off_sec) * 1000 - now_ms();
+        if (delay < 0) delay = 0;
+        if (best < 0 || delay < best) best = static_cast<int>(delay);
+    }
+    // 2 秒心跳：挂起探测靠 tick 跑，不能让 poll 无限期睡下去
+    if (best < 0 || best > 2000) best = 2000;
     const int64_t now = now_ms();
     for (const Press& p : presses_) {
         if (p.next_ms == 0) continue;
@@ -564,5 +708,6 @@ int main(int argc, char** argv) {
     App app;
     if (!app.init(output_name, WIDTH, HEIGHT, toplevel, x11)) return 1;
     app.run();
+    app.finish();  // 还原背光，别让下屏卡在暗屏值
     return 0;
 }

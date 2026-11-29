@@ -13,7 +13,7 @@ FONTS = [
     pathlib.Path.home() / ".local/share/fonts/MapleMono-NF-CN-Regular.ttf",
     pathlib.Path("/usr/share/fonts/MapleMono/MapleMono-NF-CN-Regular.ttf"),
 ]
-CHARS = "设置速度加速滚轮双击惯性振动关闭开关"
+CHARS = "设置速度加速滚轮双击惯性振动关闭开关暗屏熄秒"
 CELL_W, CELL_H = 32, 32
 STRIDE = (CELL_W + 7) // 8
 OUT = pathlib.Path(__file__).resolve().parent.parent / "src/font_cjk.h"

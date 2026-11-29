@@ -455,6 +455,10 @@ void render_settings(Canvas& cv, const Params& params) {
         char buf[24];
         if (spec.is_bool) {
             std::snprintf(buf, sizeof buf, "%s", params_get(params, i) > 0.5f ? "开" : "关");
+        } else if (i == 6 || i == 7) {  // 暗屏/熄屏：0 = 关，否则秒数
+            const int sec = static_cast<int>(params_get(params, i));
+            if (sec == 0) std::snprintf(buf, sizeof buf, "%s", "关");
+            else std::snprintf(buf, sizeof buf, "%d秒", sec);
         } else if (i == 3 || i == 5) {
             std::snprintf(buf, sizeof buf, "%dms", static_cast<int>(params_get(params, i)));
         } else if (i == 2) {
