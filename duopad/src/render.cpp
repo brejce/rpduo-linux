@@ -200,11 +200,12 @@ bool is_pressed(const std::vector<const Key*>& pressed, const Key& key) {
 }
 
 // 键面图标：icons.h 里的 45x45 掩码。SVG 里 chevron 的墨迹偏向它指的方向，
-// 这里反向挪几个像素，让视觉重心落在键中心；回退图标本身是居中的，不用挪。
+// 这里反向挪几个像素，让视觉重心落在键中心；回退/设置图标本身居中，不用挪。
 void draw_arrow_icon(Canvas& cv, Icon icon, int cx, int cy, uint32_t color) {
-    static const int offset[5][2] = {{0, 3}, {0, -3}, {3, 0}, {-3, 0}, {0, 0}};  // 上下左右/回退
+    static const int offset[6][2] = {
+            {0, 3}, {0, -3}, {3, 0}, {-3, 0}, {0, 0}, {0, 0}};  // 上下左右/回退/设置
     const int i = static_cast<int>(icon) - 1;
-    if (i < 0 || i > 4) return;
+    if (i < 0 || i > 5) return;
     blit_mask(cv, &ICON_BITS[i][0], ICON_PX, ICON_PX, ICON_STRIDE,
               cx - ICON_PX / 2 + offset[i][0], cy - ICON_PX / 2 + offset[i][1], color);
 }
@@ -366,6 +367,83 @@ void render_ui(Canvas& cv, const Layout& layout, const ModStates& mods,
                               static_cast<int>(k.h * MAIN_TEXT_RATIO));
             draw_text(cv, *font, text.c_str(), k.x + k.w / 2,
                       k.y + k.h / 2 - font->h * scale / 2, scale, text_color);
+        }
+    }
+}
+
+// 设置页：底色 + 标题 + 6 行参数（标签左、[-] 值 [+] 右）+ CLOSE。几何全在 settings.h。
+void render_settings(Canvas& cv, const Params& params) {
+    const size_t pixels = static_cast<size_t>(cv.width) * cv.height;
+    for (size_t i = 0; i < pixels; ++i) cv.pixels[i] = C_BG;
+
+    draw_text(cv, FONT_BIG, "SETTINGS", cv.width / 8, 48, 2, C_TEXT);
+
+    const Rect close = settings_close_rect(cv.width);
+    fill_round(cv, close.x, close.y, close.x + close.w, close.y + close.h, RADIUS,
+               lighten(C_FUNC, 0.22f));
+    fill_round(cv, close.x + BORDER, close.y + BORDER, close.x + close.w - BORDER,
+               close.y + close.h - BORDER, RADIUS - BORDER, C_FUNC);
+    {
+        int scale = 0;
+        const Font* font = &FONT_BIG;
+        const std::string t = fit_label("CLOSE", scale, font, close.w - 2 * BORDER - 6,
+                                        close.h * 3 / 5);
+        draw_text(cv, *font, t.c_str(), close.x + close.w / 2,
+                  close.y + close.h / 2 - font->h * scale / 2, scale, C_TEXT);
+    }
+
+    for (int i = 0; i < setting_row_count(); ++i) {
+        const SettingSpec& spec = setting_spec(i);
+        const Rect row = settings_row_rect(i, cv.width, cv.height);
+        fill_round(cv, row.x, row.y, row.x + row.w, row.y + row.h, RADIUS, lighten(C_KEY, 0.22f));
+        fill_round(cv, row.x + BORDER, row.y + BORDER, row.x + row.w - BORDER,
+                   row.y + row.h - BORDER, RADIUS - BORDER, C_KEY);
+
+        // 标签左对齐（draw_text 是居中接口，先把中心算出来）
+        {
+            int scale = 0;
+            const Font* font = &FONT_BIG;
+            const std::string t = fit_label(spec.label, scale, font, row.w / 2, row.h * 3 / 5);
+            draw_text(cv, *font, t.c_str(), row.x + 40 + text_width(*font, t.c_str(), scale) / 2,
+                      row.y + row.h / 2 - font->h * scale / 2, scale, C_TEXT);
+        }
+
+        // 值居中画在 [-] 和 [+] 中间的空隙里（按钮 16px 间距，值区再往左留 200px）
+        char buf[24];
+        if (spec.is_bool) {
+            std::snprintf(buf, sizeof buf, "%s", params_get(params, i) > 0.5f ? "ON" : "OFF");
+        } else if (i == 3 || i == 5) {
+            std::snprintf(buf, sizeof buf, "%dms", static_cast<int>(params_get(params, i)));
+        } else if (i == 2) {
+            std::snprintf(buf, sizeof buf, "%gpx", params_get(params, i));
+        } else {
+            std::snprintf(buf, sizeof buf, "%.1fx", params_get(params, i));  // 1.0x 不是 1x
+        }
+        const Rect minus = settings_minus_rect(i, cv.width, cv.height);
+        // 值右对齐贴着 [-] 左边留 24px，不要悬在大空档中间
+        {
+            int scale = 0;
+            const Font* font = &FONT_BIG;
+            const std::string t = fit_label(buf, scale, font, minus.x - 24 - 40, row.h * 3 / 5);
+            draw_text(cv, *font, t.c_str(), minus.x - 24 - text_width(*font, t.c_str(), scale) / 2,
+                      row.y + row.h / 2 - font->h * scale / 2, scale,
+                      spec.is_bool && params_get(params, i) < 0.5f ? C_TEXT_FAINT : C_TEXT);
+        }
+
+        // [-] / [+]：功能键配色；字形放大到按钮的六成高并真正居中，
+        // 否则 125px 的方钮里填个 12px 的小符号很难看
+        const Rect plus = settings_plus_rect(i, cv.width, cv.height);
+        for (int b = 0; b < 2; ++b) {
+            const Rect& r = b == 0 ? minus : plus;
+            fill_round(cv, r.x, r.y, r.x + r.w, r.y + r.h, RADIUS, lighten(C_FUNC, 0.22f));
+            fill_round(cv, r.x + BORDER, r.y + BORDER, r.x + r.w - BORDER, r.y + r.h - BORDER,
+                       RADIUS - BORDER, C_FUNC);
+            const char* sym = b == 0 ? "-" : "+";
+            int sym_scale = r.h / FONT_BIG.h;
+            if (sym_scale > 3) sym_scale = 3;
+            if (sym_scale < 1) sym_scale = 1;
+            draw_text(cv, FONT_BIG, sym, r.x + r.w / 2,
+                      r.y + (r.h - FONT_BIG.h * sym_scale) / 2, sym_scale, C_TEXT);
         }
     }
 }

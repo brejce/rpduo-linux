@@ -8,9 +8,8 @@
 namespace {
 
 // ---- 手势参数，与 splitkey TouchpadView 一致 ----
+// 双击窗口、滚轮一格像素、加速上限等可调参数在 Touchpad 成员里（settings.h 的 Params）
 constexpr float TAP_MOVE_PX = 14.0f;      // 超过这个位移才算「移动」，否则算点按
-constexpr int64_t DOUBLE_TAP_MS = 320;    // 第二次按下在窗口内 = 双击（可拖）
-constexpr float WHEEL_PX = 40.0f;         // 双指滚动：多少像素算一格滚轮
 constexpr float AXIS_LOCK_PX = 10.0f;     // 双指落下后移动多少像素才锁定方向
 constexpr float INERTIA_DECAY = 0.93f;    // 惯性衰减系数（每帧）
 constexpr float INERTIA_MIN = 0.04f;      // 起惯性所需的最小速度 px/ms
@@ -70,7 +69,7 @@ void Touchpad::down(int id, float x, float y) {
         move_acc_y_ = 0;
         stop_inertia();  // 一碰就停惯性，和笔记本一致
         in_wheel_ = layout_->in_wheel(x, y);
-        if (!in_wheel_) second_tap_ = (now_ms() - last_tap_up_ms_) < DOUBLE_TAP_MS;
+        if (!in_wheel_) second_tap_ = (now_ms() - last_tap_up_ms_) < tap_ms_;
         pts_.push_back(Point{id, x, y});
         return;
     }
@@ -111,7 +110,7 @@ void Touchpad::move(int id, float x, float y) {
     if (in_wheel_) {
         const float dy = y - last_y_;
         last_y_ = y;
-        emit_scroll_v(dy / WHEEL_PX, true);
+        emit_scroll_v(dy / wheel_px_, true);
         return;
     }
 
@@ -140,8 +139,8 @@ void Touchpad::move(int id, float x, float y) {
                 axis_lock_ = std::fabs(ty) >= std::fabs(tx) ? 1 : 2;
             }
         }
-        if (axis_lock_ == 1) emit_scroll_v(dy / WHEEL_PX, true);
-        else if (axis_lock_ == 2) emit_scroll_h(dx / WHEEL_PX, true);
+        if (axis_lock_ == 1) emit_scroll_v(dy / wheel_px_, true);
+        else if (axis_lock_ == 2) emit_scroll_h(dx / wheel_px_, true);
         return;
     }
 
@@ -284,14 +283,14 @@ void Touchpad::cancel() {
 void Touchpad::move_pointer(float dx, float dy) {
     if (mouse_ == nullptr) return;
     // 指针加速：整机系统上这活儿是 libinput 干的，uinput 注入没人管，这里补上。
-    // 简单曲线：增益 = 1 + 平滑速度(px/ms)，上限 4×；慢速仍 1:1 保证精细拖动。
+    // gain = speed × min(accel_cap, 1 + 平滑速度(px/ms))；慢速就是纯 speed 倍，精细拖动不炸。
     const int64_t now = now_ms();
     const int64_t dt = last_move_ms_ == 0 ? FRAME_MS : now - last_move_ms_;
     last_move_ms_ = now;
     const float v = std::hypot(dx, dy) / static_cast<float>(dt > 0 ? dt : 1);
     vel_ema_ = 0.6f * v + 0.4f * vel_ema_;  // 平滑，单包抖动不破放大
-    float gain = 1.0f + vel_ema_;
-    if (gain > 4.0f) gain = 4.0f;
+    float gain = speed_ * (1.0f + vel_ema_);
+    if (gain > speed_ * accel_cap_) gain = speed_ * accel_cap_;
     // uinput 只收整数位移：不到 1px 的攒着，否则慢速拖动会一格都不动
     move_acc_x_ += dx * gain;
     move_acc_y_ += dy * gain;
@@ -333,13 +332,14 @@ void Touchpad::track_velocity(float steps) {
     const int64_t dt = now - last_scroll_ms_;
     last_scroll_ms_ = now;
     if (dt <= 0 || dt > 120) return;
-    scroll_vel_ = steps * WHEEL_PX / static_cast<float>(dt);  // px/ms
+    scroll_vel_ = steps * wheel_px_ / static_cast<float>(dt);  // px/ms
 }
 
 void Touchpad::start_inertia() {
+    if (!inertia_on_) return;  // 设置页可关
     if (std::fabs(scroll_vel_) < INERTIA_MIN) return;
     inertia_axis_ = axis_lock_;
-    inertia_vel_ = scroll_vel_ / WHEEL_PX;  // 格/ms
+    inertia_vel_ = scroll_vel_ / wheel_px_;  // 格/ms
     inertia_next_ms_ = now_ms() + FRAME_MS;
 }
 

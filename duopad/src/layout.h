@@ -9,7 +9,7 @@
 enum : uint8_t { MOD_SHIFT = 1, MOD_CTRL = 2, MOD_ALT = 4, MOD_WIN = 8 };
 
 // 键面图标（点阵字没有箭头，用 icons.h 里的 chevron 掩码）；无图标 = 画 label
-enum class Icon : uint8_t { None, Up, Down, Left, Right, Backspace };
+enum class Icon : uint8_t { None, Up, Down, Left, Right, Backspace, Settings };
 
 enum class ActionKind : uint8_t {
     None,
@@ -19,6 +19,7 @@ enum class ActionKind : uint8_t {
     Layer,
     Exit,
     PadToggle,  // ⚙（Android 打开设置页）：这里切「全屏触摸板」，本移植版的语义替代
+    Settings,   // 打开设置页（可调参数都在那）
 };
 
 // 一个键的行为，只用到一个字段的几个变体。

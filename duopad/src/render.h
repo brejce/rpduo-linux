@@ -6,6 +6,7 @@
 
 #include "keys.h"
 #include "layout.h"
+#include "settings.h"
 
 // 一块可画的像素区（wl_shm 映射，XRGB8888）
 struct Canvas {
@@ -17,3 +18,6 @@ struct Canvas {
 // 按 splitkey 的布局与配色画触摸板 + 键盘。pressed 里的键画成按下态。
 void render_ui(Canvas& canvas, const Layout& layout, const ModStates& mods,
                const std::vector<const Key*>& pressed);
+
+// 全屏设置页：6 行参数 + 右上角 CLOSE（几何在 settings.h）。
+void render_settings(Canvas& canvas, const Params& params);

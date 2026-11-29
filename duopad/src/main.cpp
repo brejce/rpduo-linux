@@ -19,6 +19,7 @@
 #include "keys.h"
 #include "layout.h"
 #include "render.h"
+#include "settings.h"
 #include "touchpad.h"
 #include "wayland.h"
 #include "x11.h"
@@ -86,6 +87,8 @@ private:
     void up(int id);
     void cancel();
     void toggle_pad_expanded();
+    void settings_press(float x, float y);
+    void sync_params();
     void tick();
     int next_timeout_ms() const;
     void fire(const Key* key);
@@ -103,6 +106,8 @@ private:
     Touchpad touchpad_;
     input::Haptics haptic_;  // aw86927 马达；打不开就是没振动，照常跑
     int haptic_ms_ = 0;      // 0 = 关闭（DUOPAD_HAPTIC_MS=0）
+    Params params_;           // 设置页参数（$HOME/.config/duopad.conf 持久化）
+    bool settings_open_ = false;
     std::vector<Press> presses_;
 };
 
@@ -136,6 +141,10 @@ bool App::init(const std::string& output_name, int width, int height, bool tople
 
 // 公共部分：uinput、振动、触摸 evdev、触摸板。两个后端都要走。
 bool App::init_common(int width, int height) {
+    params_load(params_);  // 设置页参数；没配置文件就用默认值
+    sync_params();
+    // 调试用：让程序启动就停在设置页（远程截图/排查用，正常启动不受影响）
+    settings_open_ = std::getenv("DUOPAD_START_SETTINGS") != nullptr;
     if (!uinput_.open()) {
         std::fprintf(stderr, "duopad: 初始化 uinput 设备失败（/dev/uinput 权限？）\n");
         return false;
@@ -146,7 +155,7 @@ bool App::init_common(int width, int height) {
     };
 
     const char* haptic_env = std::getenv("DUOPAD_HAPTIC_MS");
-    haptic_ms_ = haptic_env != nullptr ? std::atoi(haptic_env) : HAPTIC_KEY_MS;
+    haptic_ms_ = haptic_env != nullptr ? std::atoi(haptic_env) : params_.haptic_ms;
     if (haptic_ms_ < 0) haptic_ms_ = 0;
     if (haptic_ms_ > 0) {
         if (haptic_.open()) {
@@ -240,7 +249,35 @@ Press* App::find_press(int id) {
     return it == presses_.end() ? nullptr : &*it;
 }
 
+void App::settings_press(float x, float y) {
+    // 设置页是全屏的：按下就改值（不用抬起确认），改完立刻存盘重画。
+    int row = 0;
+    const SettingHit hit = settings_hit(x, y, WIDTH, HEIGHT, row);
+    if (hit == SettingHit::None) return;
+    if (hit == SettingHit::Close) {
+        settings_open_ = false;
+        draw();
+        return;
+    }
+    params_set(params_, row, params_step(params_, row, hit == SettingHit::Inc));
+    params_save(params_);
+    sync_params();
+    if (haptic_ms_ > 0) haptic_.play(now_ms(), haptic_ms_);
+    draw();
+}
+
+// 参数变了：把副本同步进触摸板，振动时长走 App 自己的字段
+void App::sync_params() {
+    touchpad_.set_params(params_.speed, params_.accel_cap, params_.wheel_px, params_.tap_ms,
+                         params_.inertia);
+    haptic_ms_ = params_.haptic_ms;
+}
+
 void App::down(int id, float x, float y) {
+    if (settings_open_) {
+        settings_press(x, y);
+        return;
+    }
     if (std::getenv("DUOPAD_DEBUG") != nullptr) {
         const Key* h0 = layout_.hit(x, y);
         const Rect& p0 = layout_.pad();
@@ -363,6 +400,10 @@ void App::fire(const Key* key) {
             presses_.clear();
             layout_.set_layer(action.layer);
             break;
+        case ActionKind::Settings:
+            settings_open_ = true;
+            presses_.clear();
+            break;
         case ActionKind::PadToggle:
             toggle_pad_expanded();
             break;
@@ -386,7 +427,8 @@ void App::draw() {
     if (x11_.ok()) {
         Canvas* canvas = x11_.begin_frame();
         if (canvas == nullptr) return;
-        render_ui(*canvas, layout_, kbd_.mods(), pressed_keys());
+        if (settings_open_) render_settings(*canvas, params_);
+        else render_ui(*canvas, layout_, kbd_.mods(), pressed_keys());
         x11_.present();
         return;
     }
@@ -396,7 +438,8 @@ void App::draw() {
     for (size_t i = 0; i < wl_.buffer_count(); ++i) {
         Canvas* canvas = wl_.canvas_at(i);
         if (canvas == nullptr) continue;
-        render_ui(*canvas, layout_, kbd_.mods(), pressed_keys());
+        if (settings_open_) render_settings(*canvas, params_);
+        else render_ui(*canvas, layout_, kbd_.mods(), pressed_keys());
     }
     wl_.present();
 }

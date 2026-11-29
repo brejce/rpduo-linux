@@ -58,14 +58,12 @@ KeySpec layer(const char* label, uint8_t to, float weight) {
     return KeySpec{label, nullptr, weight, Action{ActionKind::Layer, 0, 0, 0, to}, true, false};
 }
 
-// 左竖列：splitkey 的 ✕ / ⚙ / ESC / TAB。顶上两格原本是 X（退出键盘，误触黑屏）和
-// PAD（全屏触摸板，gamescope 下闪屏），都已换成实用键：
-//   `~ ：游戏控制台 / Steam 圈子里最常缺的一个键；Shift+` 出 ~
-//   DEL ：补齐文本编辑（退格只删左边）
-// 点阵字只有 ASCII，没法用 ✕/⚙ 图标，也就顺势换成真实功能而非死键。
+// 左竖列：splitkey 的 ✕ / ⚙ / ESC / TAB。顶上第一格用下载的 settings.svg 做成设置键
+// （点开设置页，键盘参数都能调），第二格 DEL 补齐文本编辑（退格只删左边）。
 const std::vector<KeySpec>& left_column() {
     static const std::vector<KeySpec> column = {
-            KeySpec{"`~", nullptr, 1.0f, Action{ActionKind::Key, 0, EV_GRAVE, 0, 0}, true, false},
+            KeySpec{nullptr, nullptr, 1.0f, Action{ActionKind::Settings, 0, 0, 0, 0}, true, false,
+                    Icon::Settings},
             key("DEL", EV_DELETE),
             key("ESC", EV_ESC), key("TAB", EV_TAB)};
     return column;

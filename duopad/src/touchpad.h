@@ -28,6 +28,15 @@ public:
     // 每发一次点击（左/右/中键）回调一次，用来做振动反馈（照 splitkey TouchpadView.haptic）
     std::function<void()> on_click;
 
+    // 设置页可调的参数（settings.h 的 Params 里同步过来的副本）
+    void set_params(float speed, float accel_cap, float wheel_px, int tap_ms, bool inertia) {
+        speed_ = speed;
+        accel_cap_ = accel_cap;
+        wheel_px_ = wheel_px;
+        tap_ms_ = tap_ms;
+        inertia_on_ = inertia;
+    }
+
     void down(int id, float x, float y);
     void move(int id, float x, float y);
     void up(int id);
@@ -60,6 +69,13 @@ private:
     const Layout* layout_ = nullptr;
     input::UinputMouse* mouse_ = nullptr;
     Keyboard* keyboard_ = nullptr;
+
+    // 可调参数（默认值同 Params）
+    float speed_ = 1.0f;      // 基础速度倍率
+    float accel_cap_ = 4.0f;   // 加速上限：gain = speed * min(accel_cap, 1 + v)
+    float wheel_px_ = 40.0f;  // 滚轮一格像素
+    int tap_ms_ = 320;        // 双击窗口
+    bool inertia_on_ = true;  // 滚动惯性开关
 
     std::vector<Point> pts_;
 
