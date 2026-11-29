@@ -68,12 +68,12 @@ struct SettingSpec {
 // 行序 = 参数在 Params 里的展示序
 inline const SettingSpec& setting_spec(int i) {
     static const SettingSpec specs[] = {
-            {"SPEED", false, 0.5f, 2.5f, 0.1f},   // 基础速度
-            {"ACCEL", false, 1.0f, 8.0f, 0.5f},    // 加速上限
-            {"WHEEL", false, 10.0f, 80.0f, 5.0f},  // 滚轮一格像素
-            {"TAP", false, 150.0f, 500.0f, 10.0f},  // 双击窗口 ms
-            {"INERTIA", true, 0.0f, 1.0f, 1.0f},   // 滚动惯性开关
-            {"HAPTIC", false, 0.0f, 120.0f, 5.0f},  // 按键振动 ms，0=关
+            {"速度", false, 0.5f, 2.5f, 0.1f},   // 基础速度
+            {"加速", false, 1.0f, 8.0f, 0.5f},    // 加速上限
+            {"滚轮", false, 10.0f, 80.0f, 5.0f},  // 滚轮一格像素
+            {"双击", false, 150.0f, 500.0f, 10.0f},  // 双击窗口 ms
+            {"惯性", true, 0.0f, 1.0f, 1.0f},   // 滚动惯性开关
+            {"振动", false, 0.0f, 120.0f, 5.0f},  // 按键振动 ms，0=关
     };
     return specs[i];
 }

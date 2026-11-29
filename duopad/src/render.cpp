@@ -5,6 +5,7 @@
 #include <cstring>
 #include <string>
 
+#include "font_cjk.h"
 #include "font_maple.h"
 #include "icons.h"
 
@@ -47,6 +48,28 @@ struct Font {
 };
 const Font FONT_BIG = {&FONT16X32[0][0], 16, 32};
 const Font FONT_SMALL = {&FONT8X16[0][0], 8, 16};
+// 汉字字形（font_cjk.h，32x32）：blit_glyph 只用 w/h，data 直接传字形指针
+const Font FONT_CJK_F = {nullptr, 32, 32};
+
+// UTF-8 解码：返回吃掉的字节数；非法/截断当 1 字节兑底（cp 是原始字节）
+int utf8_decode(const char* s, uint32_t& cp) {
+    const unsigned char* p = reinterpret_cast<const unsigned char*>(s);
+    if ((*p & 0xE0) == 0xC0 && (p[1] & 0xC0) == 0x80) {
+        cp = ((*p & 0x1F) << 6) | (p[1] & 0x3F);
+        return 2;
+    }
+    if ((*p & 0xF0) == 0xE0 && (p[1] & 0xC0) == 0x80 && (p[2] & 0xC0) == 0x80) {
+        cp = ((*p & 0x0F) << 12) | ((p[1] & 0x3F) << 6) | (p[2] & 0x3F);
+        return 3;
+    }
+    if ((*p & 0xF8) == 0xF0 && (p[1] & 0xC0) == 0x80 && (p[2] & 0xC0) == 0x80 &&
+        (p[3] & 0xC0) == 0x80) {
+        cp = ((*p & 0x07) << 18) | ((p[1] & 0x3F) << 12) | ((p[2] & 0x3F) << 6) | (p[3] & 0x3F);
+        return 4;
+    }
+    cp = *p;
+    return 1;
+}
 
 void hline(Canvas& cv, int x0, int x1, int y, uint32_t color) {
     if (y < 0 || y >= cv.height || x1 <= x0) return;
@@ -126,20 +149,40 @@ void blit_mask(Canvas& cv, const unsigned char* bits, int w, int h, int stride, 
 }
 
 int text_width(const Font& f, const char* s, int scale) {
-    return static_cast<int>(std::strlen(s)) * f.w * scale;
+    // 一个汉字占两个 ASCII 格（和终端 CJK 同惯例）
+    int cells = 0;
+    for (const char* p = s; *p;) {
+        uint32_t cp;
+        const int adv = utf8_decode(p, cp);
+        cells += adv > 1 && cjk_glyph(cp) != nullptr ? 2 : 1;
+        p += adv;
+    }
+    return cells * f.w * scale;
 }
 
-// 横向居中画一行字，y 是字形块顶边
+// 横向居中画一行字，y 是字形块顶边。UTF-8：汉字用 font_cjk.h 的 32x32 掩码
 void draw_text(Canvas& cv, const Font& f, const char* s, int center_x, int y, int scale,
                uint32_t color) {
     int x = center_x - text_width(f, s, scale) / 2;
-    for (const char* p = s; *p; ++p) {
+    for (const char* p = s; *p;) {
+        uint32_t cp;
+        const int adv = utf8_decode(p, cp);
+        if (adv > 1) {
+            const unsigned char* g = cjk_glyph(cp);
+            if (g != nullptr) {
+                blit_glyph(cv, FONT_CJK_F, g, x, y, scale, color);
+                x += f.w * 2 * scale;
+            }
+            p += adv;  // 没收录的字直接跳，不乱画
+            continue;
+        }
         const int code = static_cast<unsigned char>(*p);
         if (code >= 0x20 && code <= 0x7E) {
             const int bytes_per_glyph = f.w / 8 * f.h;
             blit_glyph(cv, f, f.data + (code - 0x20) * bytes_per_glyph, x, y, scale, color);
         }
         x += f.w * scale;
+        ++p;
     }
 }
 
@@ -376,7 +419,7 @@ void render_settings(Canvas& cv, const Params& params) {
     const size_t pixels = static_cast<size_t>(cv.width) * cv.height;
     for (size_t i = 0; i < pixels; ++i) cv.pixels[i] = C_BG;
 
-    draw_text(cv, FONT_BIG, "SETTINGS", cv.width / 8, 48, 2, C_TEXT);
+    draw_text(cv, FONT_BIG, "设置", 24 + text_width(FONT_BIG, "设置", 2) / 2, 48, 2, C_TEXT);
 
     const Rect close = settings_close_rect(cv.width);
     fill_round(cv, close.x, close.y, close.x + close.w, close.y + close.h, RADIUS,
@@ -386,7 +429,7 @@ void render_settings(Canvas& cv, const Params& params) {
     {
         int scale = 0;
         const Font* font = &FONT_BIG;
-        const std::string t = fit_label("CLOSE", scale, font, close.w - 2 * BORDER - 6,
+        const std::string t = fit_label("关闭", scale, font, close.w - 2 * BORDER - 6,
                                         close.h * 3 / 5);
         draw_text(cv, *font, t.c_str(), close.x + close.w / 2,
                   close.y + close.h / 2 - font->h * scale / 2, scale, C_TEXT);
@@ -411,7 +454,7 @@ void render_settings(Canvas& cv, const Params& params) {
         // 值居中画在 [-] 和 [+] 中间的空隙里（按钮 16px 间距，值区再往左留 200px）
         char buf[24];
         if (spec.is_bool) {
-            std::snprintf(buf, sizeof buf, "%s", params_get(params, i) > 0.5f ? "ON" : "OFF");
+            std::snprintf(buf, sizeof buf, "%s", params_get(params, i) > 0.5f ? "开" : "关");
         } else if (i == 3 || i == 5) {
             std::snprintf(buf, sizeof buf, "%dms", static_cast<int>(params_get(params, i)));
         } else if (i == 2) {
